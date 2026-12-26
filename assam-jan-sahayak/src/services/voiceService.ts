@@ -1,0 +1,311 @@
+import { AssistantServiceError } from "./assistantService";
+
+const REALTIME_STT_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
+const SAMPLE_RATE = 16000;
+/** Pause after which the citizen's sentence counts as finished. */
+const END_OF_TURN_SILENCE_SECS = 1.2;
+/** Stop listening (and stop using credits) when nobody speaks. */
+const NO_SPEECH_TIMEOUT_MS = 20000;
+/** After a manual stop, how long to wait for the final transcript. */
+const FINAL_TRANSCRIPT_WAIT_MS = 2000;
+
+export type VoiceErrorCode = "mic_blocked" | "service_failed";
+
+export interface RecognitionSession {
+  /** Finish now and send what was heard. */
+  stop: () => void;
+  /** Discard everything. No further callbacks fire. */
+  abort: () => void;
+}
+
+export interface StartRecognitionOptions {
+  onInterim: (text: string) => void;
+  onVolume: (level: number) => void;
+  /** Called once with the finished sentence, or "" when nothing was said. */
+  onResult: (text: string) => void;
+  onError: (code: VoiceErrorCode) => void;
+}
+
+export function isVoiceInputSupported(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    "AudioWorkletNode" in window
+  );
+}
+
+async function postJson(url: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+    signal,
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new AssistantServiceError(data.error || "Voice service error", response.status, data.code);
+  }
+  return response;
+}
+
+// ---------------------------------------------------------------------------
+// Listening: microphone -> 16 kHz PCM -> ElevenLabs realtime speech-to-text
+// ---------------------------------------------------------------------------
+
+/** Converts microphone audio to 16 kHz 16-bit PCM in 100 ms chunks. */
+const RECORDER_WORKLET = `
+class PcmRecorder extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.ratio = sampleRate / ${SAMPLE_RATE};
+    this.sum = 0; this.count = 0; this.pos = 0;
+    this.chunk = new Int16Array(${SAMPLE_RATE / 10}); this.filled = 0;
+  }
+  process(inputs) {
+    const input = inputs[0][0];
+    if (!input) return true;
+    for (let i = 0; i < input.length; i++) {
+      this.sum += input[i]; this.count++; this.pos++;
+      if (this.pos >= this.ratio) {
+        this.pos -= this.ratio;
+        const v = Math.max(-1, Math.min(1, this.sum / this.count));
+        this.sum = 0; this.count = 0;
+        this.chunk[this.filled++] = v * 32767;
+        if (this.filled === this.chunk.length) {
+          this.port.postMessage(this.chunk.slice());
+          this.filled = 0;
+        }
+      }
+    }
+    return true;
+  }
+}
+registerProcessor("pcm-recorder", PcmRecorder);
+`;
+
+function toBase64(samples: Int16Array): string {
+  const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function volumeOf(samples: Int16Array): number {
+  let sum = 0;
+  for (const s of samples) sum += (s / 32768) ** 2;
+  return Math.min(1, Math.sqrt(sum / samples.length) * 6);
+}
+
+/** Speech-to-text marks sounds as "(music)" or "[laughter]"; those are not speech. */
+function cleanTranscript(text: unknown): string {
+  return typeof text === "string" ? text.replace(/\([^)]*\)|\[[^\]]*\]/g, "").trim() : "";
+}
+
+export function startVoiceRecognition(options: StartRecognitionOptions): RecognitionSession {
+  let done = false;
+  let stopping = false;
+  let latestText = "";
+  let stream: MediaStream | null = null;
+  let audioCtx: AudioContext | null = null;
+  let socket: WebSocket | null = null;
+  let finalTimer = 0;
+  // Audio recorded while the connection is still opening, so first words are not lost
+  const waiting: Int16Array[] = [];
+
+  const cleanup = () => {
+    done = true;
+    window.clearTimeout(silenceTimer);
+    window.clearTimeout(finalTimer);
+    stream?.getTracks().forEach((track) => track.stop());
+    if (audioCtx && audioCtx.state !== "closed") void audioCtx.close();
+    socket?.close();
+  };
+  const finish = (text: string) => {
+    if (done) return;
+    cleanup();
+    options.onResult(text);
+  };
+  const fail = (code: VoiceErrorCode) => {
+    if (done) return;
+    cleanup();
+    options.onError(code);
+  };
+
+  const silenceTimer = window.setTimeout(() => {
+    if (!latestText) finish("");
+  }, NO_SPEECH_TIMEOUT_MS);
+
+  const sendAudio = (samples: Int16Array, commit = false) => {
+    socket?.send(
+      JSON.stringify({
+        message_type: "input_audio_chunk",
+        audio_base_64: toBase64(samples),
+        commit,
+        sample_rate: SAMPLE_RATE,
+      }),
+    );
+  };
+
+  const openMicrophone = async () => {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch {
+      fail("mic_blocked");
+      return;
+    }
+    if (done) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    audioCtx = new AudioContext();
+    const moduleUrl = URL.createObjectURL(
+      new Blob([RECORDER_WORKLET], { type: "application/javascript" }),
+    );
+    await audioCtx.audioWorklet.addModule(moduleUrl);
+    URL.revokeObjectURL(moduleUrl);
+    if (done) return;
+
+    const recorder = new AudioWorkletNode(audioCtx, "pcm-recorder", { numberOfOutputs: 0 });
+    recorder.port.onmessage = (event: MessageEvent<Int16Array>) => {
+      if (done || stopping) return;
+      options.onVolume(volumeOf(event.data));
+      if (socket?.readyState === WebSocket.OPEN) sendAudio(event.data);
+      else waiting.push(event.data);
+    };
+    audioCtx.createMediaStreamSource(stream).connect(recorder);
+  };
+
+  const openSocket = async () => {
+    const { token, modelId } = await (await postJson("/api/stt-token")).json();
+    if (done) return;
+
+    // No language_code: ElevenLabs detects Assamese, Hindi or English by itself
+    const query = new URLSearchParams({
+      model_id: modelId,
+      token,
+      audio_format: `pcm_${SAMPLE_RATE}`,
+      commit_strategy: "vad",
+      vad_silence_threshold_secs: String(END_OF_TURN_SILENCE_SECS),
+    });
+    socket = new WebSocket(`${REALTIME_STT_URL}?${query}`);
+    socket.onopen = () => {
+      for (const samples of waiting.splice(0)) sendAudio(samples);
+    };
+    socket.onmessage = (event) => {
+      const message = JSON.parse(event.data);
+      if (message.message_type === "partial_transcript") {
+        const text = cleanTranscript(message.text);
+        if (text) {
+          latestText = text;
+          options.onInterim(text);
+        }
+      } else if (message.message_type === "committed_transcript") {
+        const text = cleanTranscript(message.text);
+        if (text || stopping) finish(text || latestText);
+      } else if (message.error) {
+        console.error("Speech-to-text error:", message.message_type, message.error);
+        if (latestText) finish(latestText);
+        else fail("service_failed");
+      }
+    };
+    socket.onclose = () => {
+      if (latestText) finish(latestText);
+      else fail("service_failed");
+    };
+  };
+
+  Promise.all([openMicrophone(), openSocket()]).catch((err) => {
+    if (!done) console.error("Could not start listening:", err);
+    fail("service_failed");
+  });
+
+  return {
+    stop: () => {
+      if (done || stopping) return;
+      if (!latestText || socket?.readyState !== WebSocket.OPEN) {
+        finish(latestText);
+        return;
+      }
+      stopping = true;
+      sendAudio(new Int16Array(SAMPLE_RATE / 10), true);
+      finalTimer = window.setTimeout(() => finish(latestText), FINAL_TRANSCRIPT_WAIT_MS);
+    },
+    abort: cleanup,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Speaking: ElevenLabs text-to-speech, sentence by sentence
+// ---------------------------------------------------------------------------
+
+let playbackCtx: AudioContext | null = null;
+let stopCurrentSpeech: (() => void) | null = null;
+
+/** Browsers only allow sound after a tap, so call this from the click handler. */
+export function unlockAudio(): void {
+  playbackCtx ??= new AudioContext();
+  if (playbackCtx.state === "suspended") void playbackCtx.resume();
+}
+
+/** Short pieces start playing sooner than one long recording. */
+function splitForSpeech(text: string): string[] {
+  const pieces: string[] = [];
+  for (const sentence of text.split(/(?<=[।?!.])\s+/)) {
+    const last = pieces.length - 1;
+    if (last >= 0 && pieces[last].length < 30) pieces[last] += ` ${sentence}`;
+    else pieces.push(sentence);
+  }
+  return pieces.filter((piece) => piece.trim());
+}
+
+/** Resolves true when everything was spoken, false when it was stopped. Throws if speech fails. */
+export async function speakAssistantText(text: string): Promise<boolean> {
+  stopAssistantSpeech();
+  unlockAudio();
+  const ctx = playbackCtx!;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const stop = () => controller.abort();
+  stopCurrentSpeech = stop;
+
+  const load = async (piece: string) => {
+    const response = await postJson("/api/tts", { text: piece }, signal);
+    return ctx.decodeAudioData(await response.arrayBuffer());
+  };
+  const play = (buffer: AudioBuffer) =>
+    new Promise<void>((resolve) => {
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.onended = () => resolve();
+      signal.addEventListener("abort", () => source.stop(), { once: true });
+      source.start();
+    });
+
+  try {
+    const pieces = splitForSpeech(text);
+    let next = pieces.length ? load(pieces[0]) : null;
+    for (let i = 0; next; i += 1) {
+      const buffer = await next;
+      if (signal.aborted) return false;
+      next = i + 1 < pieces.length ? load(pieces[i + 1]) : null;
+      next?.catch(() => {}); // handled when awaited in the next round
+      await play(buffer);
+      if (signal.aborted) return false;
+    }
+    return true;
+  } catch (err) {
+    if (signal.aborted) return false;
+    controller.abort();
+    throw err;
+  } finally {
+    if (stopCurrentSpeech === stop) stopCurrentSpeech = null;
+  }
+}
+
+export function stopAssistantSpeech(): void {
+  stopCurrentSpeech?.();
+  stopCurrentSpeech = null;
+}

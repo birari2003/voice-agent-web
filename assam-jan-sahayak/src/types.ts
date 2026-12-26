@@ -1,0 +1,105 @@
+export type LanguageCode = "en" | "as" | "hi";
+
+export type ThemeMode = "sky" | "heritage";
+
+export type PageRoute = "home" | "about" | "schemes" | "track";
+
+export type VoiceState = "idle" | "listening" | "processing" | "speaking";
+
+export type AssistantIntent =
+  | "greeting"
+  | "general_info"
+  | "scheme_enquiry"
+  | "civic_complaint"
+  | "track_complaint"
+  | "emergency";
+
+export interface ComplaintDraft {
+  category: string;
+  locality: string;
+  district: string;
+  summary: string;
+  readyToConfirm: boolean;
+  shouldRegisterDemo: boolean;
+}
+
+export type DemoComplaintStatus =
+  | "Demo Submitted"
+  | "Under Review (Demo)"
+  | "Assigned (Demo)"
+  | "Resolved (Demo)";
+
+export interface ComplaintTimelineStep {
+  label: string;
+  date: string;
+  completed: boolean;
+  current?: boolean;
+  note?: string;
+}
+
+export interface ComplaintRecord {
+  id: string;
+  category: string;
+  location: string;
+  district: string;
+  summary: string;
+  status: DemoComplaintStatus;
+  createdAt: string;
+  isDemo: true;
+  timeline: ComplaintTimelineStep[];
+}
+
+export interface ChatMessageItem {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  timestamp: string;
+  viaVoice?: boolean;
+  intent?: AssistantIntent;
+  needsOfficialVerification?: boolean;
+  complaintCard?: ComplaintRecord;
+  trackingQueryId?: string;
+  isError?: boolean;
+  retryPrompt?: string;
+  suggestedFollowUps?: string[];
+}
+
+export interface AssistantApiResponse {
+  reply: string;
+  intent: AssistantIntent;
+  needsOfficialVerification: boolean;
+  trackingQueryId: string;
+  complaintDraft: ComplaintDraft;
+  suggestedFollowUps: string[];
+}
+
+export interface QuickServiceItem {
+  id: string;
+  labelKey:
+    | "serviceGarbage"
+    | "serviceElectricity"
+    | "serviceRoad"
+    | "serviceWater"
+    | "serviceSchemes"
+    | "serviceMore";
+  prefillKey:
+    | "prefillGarbage"
+    | "prefillElectricity"
+    | "prefillRoad"
+    | "prefillWater"
+    | "prefillSchemes"
+    | "prefillMore";
+  iconBg: string;
+  iconColor: string;
+}
+
+export interface SchemeItem {
+  id: string;
+  name: string;
+  category: "Agriculture" | "Women & Family" | "Youth & Education" | "Health" | "Housing";
+  level: "State Reference" | "Central Reference";
+  shortDescription: string;
+  keyFocus: string;
+  officialPortalLabel: string;
+  sampleQuestion: string;
+}

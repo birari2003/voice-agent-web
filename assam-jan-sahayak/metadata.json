@@ -1,0 +1,6 @@
+{
+  "name": "Assam Jan Sahayak",
+  "description": "AI-powered voice-first citizen assistance platform prototype for Assam — ask about civic services, report issues, and track demo complaints.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,102 @@
+import { AssistantApiResponse, ComplaintDraft, ComplaintRecord, LanguageCode } from "../types";
+
+export interface AssistantHistoryItem {
+  role: "user" | "assistant";
+  text: string;
+}
+
+export interface SendMessageParams {
+  message: string;
+  language: LanguageCode;
+  history: AssistantHistoryItem[];
+  pendingComplaint?: Partial<ComplaintDraft> | null;
+  complaints: ComplaintRecord[];
+  signal?: AbortSignal;
+}
+
+export class AssistantServiceError extends Error {
+  status: number;
+  code: string;
+
+  constructor(message: string, status = 500, code = "ASSISTANT_ERROR") {
+    super(message);
+    this.name = "AssistantServiceError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export async function sendAssistantMessage(params: SendMessageParams): Promise<AssistantApiResponse> {
+  let response: Response;
+  try {
+    response = await fetch("/api/assistant", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: params.message,
+        language: params.language,
+        history: params.history.slice(-12),
+        pendingComplaint: params.pendingComplaint || null,
+        complaints: params.complaints
+          .slice(0, 15)
+          .map(({ id, category, location, district, status }) => ({
+            id,
+            category,
+            location,
+            district,
+            status,
+          })),
+      }),
+      signal: params.signal,
+    });
+  } catch (err) {
+    if ((err as Error)?.name === "AbortError") {
+      throw err;
+    }
+    throw new AssistantServiceError(
+      "Could not connect to the assistant server. Please check your connection and try again.",
+      0,
+      "NETWORK_ERROR",
+    );
+  }
+
+  let data: Record<string, unknown> = {};
+  try {
+    data = await response.json();
+  } catch {
+    throw new AssistantServiceError(
+      "Received an unexpected response from the server.",
+      response.status,
+      "INVALID_RESPONSE",
+    );
+  }
+
+  if (!response.ok) {
+    const errMsg =
+      typeof data.error === "string" && data.error
+        ? data.error
+        : "Unable to complete your request right now.";
+    const code = typeof data.code === "string" ? data.code : "SERVER_ERROR";
+    throw new AssistantServiceError(errMsg, response.status, code);
+  }
+
+  const rawDraft = (data.complaintDraft || {}) as Record<string, unknown>;
+
+  return {
+    reply: typeof data.reply === "string" ? data.reply : "",
+    intent: (typeof data.intent === "string" ? data.intent : "general_info") as AssistantApiResponse["intent"],
+    needsOfficialVerification: Boolean(data.needsOfficialVerification),
+    trackingQueryId: typeof data.trackingQueryId === "string" ? data.trackingQueryId : "",
+    complaintDraft: {
+      category: typeof rawDraft.category === "string" ? rawDraft.category : "",
+      locality: typeof rawDraft.locality === "string" ? rawDraft.locality : "",
+      district: typeof rawDraft.district === "string" ? rawDraft.district : "",
+      summary: typeof rawDraft.summary === "string" ? rawDraft.summary : "",
+      readyToConfirm: Boolean(rawDraft.readyToConfirm),
+      shouldRegisterDemo: Boolean(rawDraft.shouldRegisterDemo),
+    },
+    suggestedFollowUps: Array.isArray(data.suggestedFollowUps)
+      ? data.suggestedFollowUps.filter((s): s is string => typeof s === "string")
+      : [],
+  };
+}
