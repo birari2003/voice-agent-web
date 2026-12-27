@@ -64,7 +64,7 @@ export function ChatMessage({
       <span className="relative mt-0.5 h-9 w-9 shrink-0 overflow-hidden rounded-full border-2 border-white bg-gradient-to-br from-[#2563EB] via-[#3B4BF5] to-[#6D28D9] shadow-[0_6px_16px_-4px_rgba(59,75,245,0.42)]">
         <img
           src="/assets/aistudio/Friendly_Assamese_Robot_Mascot_f96ec44e.png"
-          alt="Assam Sahayak"
+          alt="Gargee"
           referrerPolicy="no-referrer"
           className="h-[78px] w-[78px] max-w-none -translate-x-[19px] -translate-y-[7px] object-contain"
         />

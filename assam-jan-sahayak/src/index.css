@@ -2,6 +2,7 @@
 
 @theme {
   --font-sans: "Plus Jakarta Sans", "Noto Sans Bengali", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
+  --font-display: "Baloo Da 2", "Baloo 2", "Noto Sans Bengali", "Noto Sans Devanagari", sans-serif;
   --font-script: "Caveat", cursive;
   --color-primary-blue: #155EEF;
   --color-deep-navy: #0E2668;
@@ -137,97 +138,27 @@
   background: rgba(21, 94, 239, 0.38);
 }
 
-/* Alternate Midnight Aurora theme utilities (never affect classic sky theme) */
-.aurora-canvas {
-  background-color: #070B14;
-  background-image:
-    radial-gradient(ellipse 65% 45% at 15% 12%, rgba(245, 158, 11, 0.14), transparent 62%),
-    radial-gradient(ellipse 55% 48% at 85% 16%, rgba(20, 184, 166, 0.16), transparent 60%),
-    radial-gradient(ellipse 60% 50% at 52% 96%, rgba(225, 29, 72, 0.13), transparent 64%);
+/* Tea garden theme: morning sky behind the 3D scene */
+.garden-sky {
+  background: linear-gradient(180deg, #A9DDEB 0%, #D6F0EC 34%, #FFF3C9 62%, #DDF3E6 78%) fixed;
 }
 
-.aurora-grid {
-  background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.032) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.032) 1px, transparent 1px);
-  background-size: 48px 48px;
+.garden-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #A9D3B4 transparent;
 }
 
-.obsidian-panel {
-  background: linear-gradient(
-    155deg,
-    rgba(19, 27, 46, 0.86) 0%,
-    rgba(11, 17, 30, 0.92) 100%
-  );
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow:
-    0 24px 60px -18px rgba(0, 0, 0, 0.7),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+/* Soft edges, so a zoomed-in town is never cut off hard */
+.town-canvas {
+  mask-image:
+    linear-gradient(to right, transparent, #000 36px calc(100% - 36px), transparent),
+    linear-gradient(to bottom, transparent, #000 28px calc(100% - 20px), transparent);
+  mask-composite: intersect;
 }
 
-.obsidian-card {
-  background: linear-gradient(
-    160deg,
-    rgba(28, 39, 64, 0.72) 0%,
-    rgba(16, 23, 39, 0.84) 100%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-.obsidian-scroll::-webkit-scrollbar {
-  width: 5px;
-}
-
-.obsidian-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.obsidian-scroll::-webkit-scrollbar-thumb {
-  background: rgba(245, 158, 11, 0.28);
-  border-radius: 9999px;
-}
-
-.obsidian-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(245, 158, 11, 0.52);
-}
-
-@keyframes aurora-float {
-  0%, 100% {
-    transform: translate3d(0, 0, 0) scale(1);
-    opacity: 0.72;
-  }
-  50% {
-    transform: translate3d(18px, -14px, 0) scale(1.08);
-    opacity: 1;
-  }
-}
-
-@keyframes beam-slide {
-  0% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
-  100% {
-    background-position: 0% 50%;
-  }
-}
-
-.animate-aurora-float {
-  animation: aurora-float 9s ease-in-out infinite;
-}
-
-.animate-aurora-float-slow {
-  animation: aurora-float 13s ease-in-out infinite reverse;
-}
-
-.animate-beam-slide {
-  background-size: 220% 100%;
-  animation: beam-slide 6s ease-in-out infinite;
+.town-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(29, 37, 71, 0.35) transparent;
 }
 
 @keyframes float-soft {

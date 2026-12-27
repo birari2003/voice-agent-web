@@ -275,11 +275,9 @@ export function ConversationPanel({
             </div>
           </div>
 
-          {!voiceSupported && (
-            <p className="mt-1 text-center text-[11px] font-medium text-[#0E2668]/65">
-              {t.voiceUnavailable}
-            </p>
-          )}
+          <p className="mt-1 text-center text-[11px] font-medium text-[#0E2668]/65">
+            {voiceSupported ? t.recordingNote : t.voiceUnavailable}
+          </p>
         </div>
       </div>
     </motion.section>

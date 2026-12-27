@@ -106,6 +106,9 @@ app.post("/api/assistant", async (req, res) => {
     locality: text(draft.locality, 200),
     district: text(draft.district, 100),
     summary: text(draft.summary, 500),
+    citizenName: text(draft.citizenName, 100),
+    address: text(draft.address, 300),
+    pincode: text(draft.pincode, 6),
   };
 
   const complaints = (Array.isArray(body.complaints) ? body.complaints : [])
@@ -116,7 +119,9 @@ app.post("/api/assistant", async (req, res) => {
       category: text(item.category, 100),
       location: text(item.location, 200),
       district: text(item.district, 100),
+      summary: text(item.summary, 200),
       status: text(item.status, 40),
+      registeredOn: text(item.createdAt, 40),
     }));
 
   try {

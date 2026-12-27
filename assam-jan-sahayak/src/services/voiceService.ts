@@ -1,4 +1,5 @@
 import { AssistantServiceError } from "./assistantService";
+import { recordPlayback, recordSamples } from "./recordingStore";
 
 const REALTIME_STT_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
 const SAMPLE_RATE = 16000;
@@ -171,6 +172,7 @@ export function startVoiceRecognition(options: StartRecognitionOptions): Recogni
     recorder.port.onmessage = (event: MessageEvent<Int16Array>) => {
       if (done || stopping) return;
       options.onVolume(volumeOf(event.data));
+      recordSamples(event.data);
       if (socket?.readyState === WebSocket.OPEN) sendAudio(event.data);
       else waiting.push(event.data);
     };
@@ -261,7 +263,7 @@ function splitForSpeech(text: string): string[] {
 }
 
 /** Resolves true when everything was spoken, false when it was stopped. Throws if speech fails. */
-export async function speakAssistantText(text: string): Promise<boolean> {
+export async function speakAssistantText(text: string, record = false): Promise<boolean> {
   stopAssistantSpeech();
   unlockAudio();
   const ctx = playbackCtx!;
@@ -279,7 +281,11 @@ export async function speakAssistantText(text: string): Promise<boolean> {
       const source = ctx.createBufferSource();
       source.buffer = buffer;
       source.connect(ctx.destination);
-      source.onended = () => resolve();
+      const startedAt = ctx.currentTime;
+      source.onended = () => {
+        if (record) recordPlayback(buffer, ctx.currentTime - startedAt);
+        resolve();
+      };
       signal.addEventListener("abort", () => source.stop(), { once: true });
       source.start();
     });

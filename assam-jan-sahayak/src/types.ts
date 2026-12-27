@@ -1,6 +1,6 @@
 export type LanguageCode = "en" | "as" | "hi";
 
-export type ThemeMode = "sky" | "heritage";
+export type ThemeMode = "sky" | "heritage" | "town";
 
 export type PageRoute = "home" | "about" | "schemes" | "track";
 
@@ -19,6 +19,10 @@ export interface ComplaintDraft {
   locality: string;
   district: string;
   summary: string;
+  citizenName: string;
+  /** House number, street or landmark */
+  address: string;
+  pincode: string;
   readyToConfirm: boolean;
   shouldRegisterDemo: boolean;
 }
@@ -37,6 +41,17 @@ export interface ComplaintTimelineStep {
   note?: string;
 }
 
+export interface ComplaintDetails {
+  /** The citizen's first message about this problem, unchanged */
+  originalWords: string;
+  citizenName: string;
+  address: string;
+  pincode: string;
+  language: LanguageCode;
+  durationSec: number;
+  transcript: Array<{ role: "user" | "assistant"; text: string }>;
+}
+
 export interface ComplaintRecord {
   id: string;
   category: string;
@@ -46,6 +61,8 @@ export interface ComplaintRecord {
   status: DemoComplaintStatus;
   createdAt: string;
   isDemo: true;
+  /** Missing on sample records and complaints registered before this was collected */
+  details?: ComplaintDetails;
   timeline: ComplaintTimelineStep[];
 }
 

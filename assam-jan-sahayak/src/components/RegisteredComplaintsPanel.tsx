@@ -1,16 +1,14 @@
 import { useMemo, useState } from "react";
 import {
   CheckCircle2,
-  ChevronDown,
+  ChevronRight,
   Clock,
   FileText,
   MapPin,
-  MessageSquare,
   Search,
   ShieldAlert,
-  Trash2,
 } from "lucide-react";
-import { AnimatePresence, motion } from "framer-motion";
+import { motion } from "framer-motion";
 import { TranslationBundle } from "../data/translations";
 import { ComplaintRecord } from "../types";
 import { getCategoryIconBg, ServiceIcon } from "./ServiceIcon";
@@ -19,11 +17,8 @@ type FilterBucket = "all" | "submitted" | "progress" | "resolved";
 
 interface RegisteredComplaintsPanelProps {
   complaints: ComplaintRecord[];
-  selectedId: string;
   highlightedId: string;
   onSelectId: (id: string) => void;
-  onFollowUp: (record: ComplaintRecord) => void;
-  onDeleteDemo: (id: string) => void;
   t: TranslationBundle;
 }
 
@@ -45,11 +40,8 @@ function getStatusMeta(status: ComplaintRecord["status"]) {
 
 export function RegisteredComplaintsPanel({
   complaints,
-  selectedId,
   highlightedId,
   onSelectId,
-  onFollowUp,
-  onDeleteDemo,
   t,
 }: RegisteredComplaintsPanelProps) {
   const [filter, setFilter] = useState<FilterBucket>("all");
@@ -156,25 +148,23 @@ export function RegisteredComplaintsPanel({
           </div>
         ) : (
           filtered.map((item) => {
-            const expanded = selectedId === item.id;
             const isHighlighted = highlightedId === item.id;
             const { textClass, Icon: StatusIcon } = getStatusMeta(item.status);
 
             return (
               <div
                 key={item.id}
+                id={`complaint-${item.id}`}
                 className={`overflow-hidden rounded-2xl border transition-all duration-200 ${
                   isHighlighted
                     ? "border-[#10B981]/65 bg-gradient-to-br from-[#ECFDF5] to-white shadow-md shadow-[#10B981]/15"
-                    : expanded
-                      ? "border-[#155EEF]/40 bg-white/96 shadow-md shadow-[#155EEF]/10"
-                      : "border-white/90 bg-white/78 hover:border-[#93C5FD]/70 hover:bg-white/94"
+                    : "border-white/90 bg-white/78 hover:border-[#93C5FD]/70 hover:bg-white/94"
                 }`}
               >
                 <button
                   type="button"
-                  onClick={() => onSelectId(expanded ? "" : item.id)}
-                  aria-expanded={expanded}
+                  onClick={() => onSelectId(item.id)}
+                  aria-haspopup="dialog"
                   className="flex w-full items-start gap-3 p-3.5 text-left"
                 >
                   <span
@@ -188,11 +178,7 @@ export function RegisteredComplaintsPanel({
                       <span className="truncate text-[13px] font-extrabold tabular-nums text-[#155EEF]">
                         {item.id}
                       </span>
-                      <ChevronDown
-                        className={`h-4 w-4 shrink-0 text-[#0E2668]/45 transition-transform duration-200 ${
-                          expanded ? "rotate-180 text-[#155EEF]" : ""
-                        }`}
-                      />
+                      <ChevronRight className="h-4 w-4 shrink-0 text-[#0E2668]/45" />
                     </div>
 
                     <p className="mt-0.5 truncate text-[13.5px] font-bold text-[#0E2668]">
@@ -218,92 +204,6 @@ export function RegisteredComplaintsPanel({
                   </div>
                 </button>
 
-                {/* Inline Expandable Details & Progress Timeline */}
-                <AnimatePresence initial={false}>
-                  {expanded && (
-                    <motion.div
-                      initial={{ opacity: 0 }}
-                      animate={{ opacity: 1 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.16 }}
-                      className="border-t border-[#0E2668]/8 bg-[#F4F8FF]/75 px-4 pb-3.5 pt-3"
-                    >
-                      <p className="text-xs leading-relaxed text-[#0E2668]/80">
-                        {item.summary}
-                      </p>
-
-                      {/* Progress Steps */}
-                      <ol className="mt-3 space-y-2.5">
-                        {item.timeline.map((step, idx) => (
-                          <li key={step.label} className="relative flex gap-2.5">
-                            {idx < item.timeline.length - 1 && (
-                              <span
-                                aria-hidden="true"
-                                className={`absolute left-[9px] top-5 h-[calc(100%-2px)] w-[1.5px] ${
-                                  step.completed ? "bg-[#10B981]/50" : "bg-[#0E2668]/12"
-                                }`}
-                              />
-                            )}
-                            <span
-                              className={`relative z-10 mt-0.5 flex h-[19px] w-[19px] shrink-0 items-center justify-center rounded-full ${
-                                step.completed
-                                  ? "bg-[#10B981] text-white"
-                                  : "border border-[#0E2668]/20 bg-white text-[#0E2668]/35"
-                              }`}
-                            >
-                              {step.completed ? (
-                                <CheckCircle2 className="h-3 w-3" />
-                              ) : (
-                                <Clock className="h-2.5 w-2.5" />
-                              )}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-baseline justify-between gap-2">
-                                <span
-                                  className={`text-[11.5px] font-bold ${
-                                    step.completed ? "text-[#0E2668]" : "text-[#0E2668]/45"
-                                  }`}
-                                >
-                                  {step.label}
-                                </span>
-                                <span className="shrink-0 text-[10px] font-medium tabular-nums text-[#0E2668]/50">
-                                  {step.date}
-                                </span>
-                              </div>
-                              {step.note && (
-                                <p className="text-[10.5px] leading-snug text-[#0E2668]/60">
-                                  {step.note}
-                                </p>
-                              )}
-                            </div>
-                          </li>
-                        ))}
-                      </ol>
-
-                      <div className="mt-3 flex items-center justify-between gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => onFollowUp(item)}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#155EEF]/10 px-3 py-1.5 text-[11.5px] font-bold text-[#155EEF] transition hover:bg-[#155EEF] hover:text-white"
-                        >
-                          <MessageSquare className="h-3.5 w-3.5" />
-                          <span>{t.followUpInChat}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => onDeleteDemo(item.id)}
-                          aria-label={t.removeDemo}
-                          title={t.removeDemo}
-                          className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-semibold text-[#0E2668]/50 transition hover:bg-rose-50 hover:text-rose-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>{t.removeDemo}</span>
-                        </button>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
               </div>
             );
           })

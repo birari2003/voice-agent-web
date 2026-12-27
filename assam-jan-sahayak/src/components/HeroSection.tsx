@@ -32,31 +32,6 @@ export function HeroSection({ t }: HeroSectionProps) {
           {t.heroSupport}
         </p>
       </div>
-
-      {/* Subtle royal-blue curved accent stroke */}
-      <svg
-        viewBox="0 0 180 12"
-        fill="none"
-        className="mt-1 h-2 w-28 sm:w-36"
-        aria-hidden="true"
-      >
-        <motion.path
-          d="M3 9.5C50 3.5 110 2 177 3.5"
-          stroke="url(#heroUnderlineGradCompact)"
-          strokeWidth="3"
-          strokeLinecap="round"
-          initial={{ pathLength: 0, opacity: 0.4 }}
-          animate={{ pathLength: 1, opacity: 1 }}
-          transition={{ duration: 0.75, delay: 0.16, ease: "easeOut" }}
-        />
-        <defs>
-          <linearGradient id="heroUnderlineGradCompact" x1="3" y1="6" x2="177" y2="4" gradientUnits="userSpaceOnUse">
-            <stop stopColor="#60A5FA" />
-            <stop offset="0.55" stopColor="#2563EB" />
-            <stop offset="1" stopColor="#4F46E5" />
-          </linearGradient>
-        </defs>
-      </svg>
     </motion.div>
   );
 }

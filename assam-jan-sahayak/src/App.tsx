@@ -1,18 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MotionConfig } from "framer-motion";
+import { ComplaintDetailsModal } from "./components/ComplaintDetailsModal";
 import { ConversationPanel } from "./components/ConversationPanel";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { HeritageLayout } from "./components/HeritageLayout";
 import { HeroSection } from "./components/HeroSection";
 import { RegisteredComplaintsPanel } from "./components/RegisteredComplaintsPanel";
+import { TownLayout } from "./components/TownLayout";
 import { LANGUAGE_OPTIONS, TRANSLATIONS } from "./data/translations";
 import { sendAssistantMessage } from "./services/assistantService";
 import {
+  advanceDemoComplaint,
   createDemoComplaintRecord,
   deleteDemoComplaintRecord,
   loadDemoComplaints,
 } from "./services/complaintStore";
+import {
+  currentRecording,
+  deleteRecording,
+  resetRecording,
+  saveRecording,
+} from "./services/recordingStore";
 import {
   isVoiceInputSupported,
   RecognitionSession,
@@ -32,6 +41,33 @@ import {
 
 function makeMessageId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/** The Theme button goes through these in order */
+const THEMES: ThemeMode[] = ["sky", "heritage", "town"];
+
+const DRAFT_FIELDS = [
+  "category",
+  "locality",
+  "district",
+  "summary",
+  "citizenName",
+  "address",
+  "pincode",
+] as const;
+type DraftFields = Pick<ComplaintDraft, (typeof DRAFT_FIELDS)[number]>;
+type PendingComplaint = DraftFields & { originalWords: string };
+
+/** Newly heard details win; anything not repeated is kept. */
+function mergeDraft(known: DraftFields | null, heard: DraftFields): DraftFields {
+  const merged = { ...heard };
+  for (const field of DRAFT_FIELDS) merged[field] = heard[field] || known?.[field] || "";
+  return merged;
+}
+
+function languageOf(text: string): LanguageCode {
+  if (/[\u0980-\u09FF]/.test(text)) return "as";
+  return /[\u0900-\u097F]/.test(text) ? "hi" : "en";
 }
 
 function nowTime(): string {
@@ -59,7 +95,7 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => {
     try {
       const saved = localStorage.getItem("ajs_theme");
-      return saved === "heritage" ? "heritage" : "sky";
+      return THEMES.find((name) => name === saved) ?? "sky";
     } catch {
       return "sky";
     }
@@ -76,12 +112,10 @@ export default function App() {
   const [complaints, setComplaints] = useState<ComplaintRecord[]>(() =>
     loadDemoComplaints(),
   );
-  const [selectedComplaintId, setSelectedComplaintId] = useState<string>(() => {
-    const initial = loadDemoComplaints();
-    return initial[0]?.id || "";
-  });
+  /** The complaint shown in the details popup */
+  const [openComplaintId, setOpenComplaintId] = useState("");
   const [highlightedComplaintId, setHighlightedComplaintId] = useState<string>("");
-  const [pendingComplaint, setPendingComplaint] = useState<Partial<ComplaintDraft> | null>(null);
+  const [pendingComplaint, setPendingComplaint] = useState<PendingComplaint | null>(null);
 
   const recognitionRef = useRef<RecognitionSession | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -89,6 +123,8 @@ export default function App() {
   const rightPanelRef = useRef<HTMLDivElement | null>(null);
   // True during a hands-free conversation: after each spoken reply, listen again
   const handsFreeRef = useRef(false);
+  /** When the citizen first spoke or typed about the current complaint */
+  const callStartRef = useRef<number | null>(null);
   const voiceSupported = isVoiceInputSupported();
   const t = TRANSLATIONS[language];
 
@@ -125,12 +161,12 @@ export default function App() {
 
   /** Resolves true only when the whole message was spoken. */
   const speakMessage = useCallback(
-    async (msg: ChatMessageItem): Promise<boolean> => {
+    async (msg: ChatMessageItem, record = false): Promise<boolean> => {
       setSpeakingMessageId(msg.id);
       setVoiceState("speaking");
       let finished = false;
       try {
-        finished = await speakAssistantText(msg.text);
+        finished = await speakAssistantText(msg.text, record);
         // Stopped by the user: whoever stopped it has already set the next state
         if (!finished) return false;
       } catch (err) {
@@ -162,9 +198,11 @@ export default function App() {
 
   const focusComplaintInList = useCallback((id: string) => {
     if (!id) return;
-    setSelectedComplaintId(id);
     setHighlightedComplaintId(id);
-    rightPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    (document.getElementById(`complaint-${id}`) ?? rightPanelRef.current)?.scrollIntoView({
+      behavior: "smooth",
+      block: "nearest",
+    });
     window.setTimeout(() => {
       setHighlightedComplaintId((prev) => (prev === id ? "" : prev));
     }, 3200);
@@ -181,6 +219,7 @@ export default function App() {
       const controller = new AbortController();
       abortRef.current = controller;
 
+      callStartRef.current ??= Date.now();
       setSessionEnded(false);
       setInputValue("");
       const userMsg: ChatMessageItem = {
@@ -213,21 +252,28 @@ export default function App() {
         let complaintCard: ComplaintRecord | undefined;
         const draft = result.complaintDraft;
 
-        if (draft.shouldRegisterDemo && (draft.locality || pendingComplaint?.locality)) {
-          const mergedDraft: ComplaintDraft = {
-            category: draft.category || pendingComplaint?.category || "General Civic Issue",
-            locality: draft.locality || pendingComplaint?.locality || "Provided locality",
-            district: draft.district || pendingComplaint?.district || "Assam",
-            summary:
-              draft.summary ||
-              pendingComplaint?.summary ||
-              `Reported ${draft.category || "civic"} issue.`,
-            readyToConfirm: false,
-            shouldRegisterDemo: true,
-          };
-          complaintCard = createDemoComplaintRecord(mergedDraft);
+        const merged = mergeDraft(pendingComplaint, draft);
+        const originalWords = pendingComplaint?.originalWords || (draft.category ? text : "");
+        const recording = currentRecording();
+
+        if (draft.shouldRegisterDemo && merged.locality) {
+          // Everything said since the previous complaint belongs to this one
+          const lastCard = messages.findLastIndex((m) => m.complaintCard);
+          complaintCard = createDemoComplaintRecord(
+            { ...merged, readyToConfirm: false, shouldRegisterDemo: true },
+            {
+              originalWords: originalWords || text,
+              language: languageOf(originalWords || text),
+              durationSec: Math.round((Date.now() - (callStartRef.current ?? Date.now())) / 1000),
+              transcript: [
+                ...messages.slice(lastCard + 1).filter((m) => !m.isError),
+                userMsg,
+                { role: "assistant" as const, text: result.reply },
+              ].map((m) => ({ role: m.role, text: m.text })),
+            },
+          );
+          callStartRef.current = null;
           setComplaints(loadDemoComplaints());
-          setSelectedComplaintId(complaintCard.id);
           setHighlightedComplaintId(complaintCard.id);
           setPendingComplaint(null);
           window.setTimeout(() => {
@@ -236,13 +282,8 @@ export default function App() {
               setHighlightedComplaintId((prev) => (prev === newId ? "" : prev));
             }
           }, 3600);
-        } else if (draft.category || draft.locality || draft.district || draft.summary) {
-          setPendingComplaint((prev) => ({
-            category: draft.category || prev?.category || "",
-            locality: draft.locality || prev?.locality || "",
-            district: draft.district || prev?.district || "",
-            summary: draft.summary || prev?.summary || "",
-          }));
+        } else if (DRAFT_FIELDS.some((field) => draft[field])) {
+          setPendingComplaint({ ...merged, originalWords });
         } else if (result.intent !== "civic_complaint") {
           setPendingComplaint(null);
         }
@@ -260,9 +301,16 @@ export default function App() {
         };
 
         setMessages((prev) => [...prev, assistantMsg]);
+        if (result.trackingQueryId) focusComplaintInList(result.trackingQueryId);
 
         if (viaVoice) {
-          const finished = await speakMessage(assistantMsg);
+          const finished = await speakMessage(assistantMsg, true);
+          if (complaintCard) {
+            if (currentRecording() === recording) resetRecording();
+            saveRecording(complaintCard.id, recording).catch((err) =>
+              console.error("Could not save the recording:", err),
+            );
+          }
           if (finished && handsFreeRef.current) startListeningRef.current();
         } else {
           setVoiceState("idle");
@@ -289,12 +337,21 @@ export default function App() {
         setVoiceState("idle");
       }
     },
-    [complaints, language, messages, pendingComplaint, speakMessage, stopAllAudio],
+    [
+      complaints,
+      focusComplaintInList,
+      language,
+      messages,
+      pendingComplaint,
+      speakMessage,
+      stopAllAudio,
+    ],
   );
 
   const startListening = useCallback(() => {
     stopAllAudio();
     handsFreeRef.current = true;
+    callStartRef.current ??= Date.now();
     setSessionEnded(false);
     setVoiceState("listening");
 
@@ -356,6 +413,8 @@ export default function App() {
     abortRef.current?.abort();
     setVoiceState("idle");
     setSessionEnded(true);
+    callStartRef.current = null;
+    resetRecording();
     setPendingComplaint(null);
     setMessages([
       {
@@ -409,6 +468,7 @@ export default function App() {
 
   const handleFollowUpComplaint = useCallback(
     (record: ComplaintRecord) => {
+      setOpenComplaintId("");
       handlePrefillQuestion(
         `Can you tell me about my demo complaint ${record.id} (${record.category} in ${record.location})?`,
       );
@@ -420,14 +480,25 @@ export default function App() {
     (id: string) => {
       const next = deleteDemoComplaintRecord(id);
       setComplaints(next);
-      setSelectedComplaintId((prev) => (prev === id ? next[0]?.id || "" : prev));
+      setOpenComplaintId("");
+      deleteRecording(id).catch((err) => console.error("Could not delete the recording:", err));
     },
     [],
   );
 
+  const handleAdvanceDemo = useCallback(
+    (id: string) => {
+      setComplaints(advanceDemoComplaint(id));
+      // Close the popup so the repair is visible in the town
+      setOpenComplaintId("");
+      focusComplaintInList(id);
+    },
+    [focusComplaintInList],
+  );
+
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => {
-      const next: ThemeMode = prev === "sky" ? "heritage" : "sky";
+      const next = THEMES[(THEMES.indexOf(prev) + 1) % THEMES.length];
       try {
         localStorage.setItem("ajs_theme", next);
       } catch {
@@ -437,10 +508,25 @@ export default function App() {
     });
   }, []);
 
-  if (theme === "heritage") {
+  const openComplaint = complaints.find((item) => item.id === openComplaintId);
+  const detailsModal = openComplaint && (
+    <ComplaintDetailsModal
+      key={openComplaint.id}
+      record={openComplaint}
+      theme={theme}
+      t={t}
+      onClose={() => setOpenComplaintId("")}
+      onFollowUp={handleFollowUpComplaint}
+      onDelete={handleDeleteDemo}
+      onAdvance={theme === "town" ? handleAdvanceDemo : undefined}
+    />
+  );
+
+  if (theme !== "sky") {
+    const ThemeLayout = theme === "town" ? TownLayout : HeritageLayout;
     return (
       <MotionConfig reducedMotion="user">
-        <HeritageLayout
+        <ThemeLayout
           language={language}
           onLanguageChange={handleLanguageChange}
           onToggleTheme={handleToggleTheme}
@@ -460,16 +546,14 @@ export default function App() {
           onReplayMessage={handleReplayMessage}
           onStopSpeaking={handleStopSpeaking}
           complaints={complaints}
-          selectedComplaintId={selectedComplaintId}
           highlightedComplaintId={highlightedComplaintId}
-          onSelectComplaintId={setSelectedComplaintId}
+          onSelectComplaintId={setOpenComplaintId}
           onTrackComplaint={focusComplaintInList}
-          onFollowUpComplaint={handleFollowUpComplaint}
-          onDeleteDemo={handleDeleteDemo}
           t={t}
           inputRef={inputRef}
           rightPanelRef={rightPanelRef}
         />
+        {detailsModal}
       </MotionConfig>
     );
   }
@@ -505,15 +589,15 @@ export default function App() {
         <main className="relative z-10 flex flex-1 flex-col justify-center">
           <div className="mx-auto w-full max-w-[1480px] px-4 pb-3 pt-1.5 sm:px-5 lg:px-6 lg:pb-5 lg:pt-2">
             <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12 lg:gap-6">
-              {/* LEFT SIDE: Clear Hero Title + External Mascot peeking behind Conversation Box (shifted left) */}
+              {/* LEFT SIDE: Clear Hero Title + External mascot fully visible beside the Conversation Box */}
               <div className="flex flex-col gap-2.5 lg:col-span-7">
                 <HeroSection t={t} />
 
-                <div className="relative flex min-h-0 flex-1 flex-col lg:pl-[152px] xl:pl-[168px]">
+                <div className="relative flex min-h-0 flex-1 flex-col lg:pl-[164px] xl:pl-[204px]">
                   {/* External Assamese Mascot standing prominently to the left of the assistant box */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -bottom-2 z-10 hidden w-[252px] flex-col items-center lg:-left-5 lg:flex xl:-left-6 xl:w-[278px]"
+                    className="pointer-events-none absolute -bottom-2 z-10 hidden w-[180px] flex-col items-center lg:-left-5 lg:flex xl:w-[220px]"
                   >
                     {/* Reactive ambient aura behind mascot */}
                     <div
@@ -547,14 +631,14 @@ export default function App() {
                     >
                       <img
                         src="/assets/aistudio/Friendly_Assamese_Robot_Mascot_f96ec44e.png"
-                        alt="Assam Jan Sahayak robot assistant wearing a traditional Assamese Gamosa"
+                        alt="Gargee, the robot assistant, wearing a traditional Assamese Gamosa"
                         referrerPolicy="no-referrer"
                         className="h-auto w-full object-contain drop-shadow-[0_18px_28px_rgba(14,38,104,0.26)]"
                       />
                     </div>
                   </div>
 
-                  {/* Full-width Conversation Glass Panel sitting slightly in front of mascot's right edge */}
+                  {/* Full-width Conversation Glass Panel beside the mascot */}
                   <div className="relative z-20 flex min-h-0 flex-1 flex-col">
                     <ConversationPanel
                       messages={messages}
@@ -583,11 +667,8 @@ export default function App() {
               <div ref={rightPanelRef} className="flex flex-col lg:col-span-5">
                 <RegisteredComplaintsPanel
                   complaints={complaints}
-                  selectedId={selectedComplaintId}
                   highlightedId={highlightedComplaintId}
-                  onSelectId={setSelectedComplaintId}
-                  onFollowUp={handleFollowUpComplaint}
-                  onDeleteDemo={handleDeleteDemo}
+                  onSelectId={setOpenComplaintId}
                   t={t}
                 />
               </div>
@@ -598,6 +679,7 @@ export default function App() {
         {/* Sweeping Curved White Footer */}
         <Footer t={t} />
       </div>
+      {detailsModal}
     </MotionConfig>
   );
 }

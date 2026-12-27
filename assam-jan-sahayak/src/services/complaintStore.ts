@@ -1,5 +1,5 @@
 import { INITIAL_DEMO_COMPLAINTS } from "../data/demoData";
-import { ComplaintDraft, ComplaintRecord } from "../types";
+import { ComplaintDetails, ComplaintDraft, ComplaintRecord } from "../types";
 
 const STORAGE_KEY = "assam_jan_sahayak_demo_complaints_v1";
 
@@ -49,7 +49,10 @@ export function saveDemoComplaints(records: ComplaintRecord[]): void {
   }
 }
 
-export function createDemoComplaintRecord(draft: ComplaintDraft): ComplaintRecord {
+export function createDemoComplaintRecord(
+  draft: ComplaintDraft,
+  call: Pick<ComplaintDetails, "originalWords" | "language" | "durationSec" | "transcript">,
+): ComplaintRecord {
   const existing = loadDemoComplaints();
   const serial = Math.floor(1100 + Math.random() * 8800);
   const id = `DEMO-AS-2026-${serial}`;
@@ -69,6 +72,12 @@ export function createDemoComplaintRecord(draft: ComplaintDraft): ComplaintRecor
     status: "Demo Submitted",
     createdAt: formatShortDate(now),
     isDemo: true,
+    details: {
+      citizenName: draft.citizenName,
+      address: draft.address,
+      pincode: draft.pincode,
+      ...call,
+    },
     timeline: [
       {
         label: "Demo Submitted",
@@ -98,6 +107,25 @@ export function createDemoComplaintRecord(draft: ComplaintDraft): ComplaintRecor
   const next = [record, ...existing];
   saveDemoComplaints(next);
   return record;
+}
+
+/** Demo only: moves a complaint one step closer to resolved. */
+export function advanceDemoComplaint(id: string): ComplaintRecord[] {
+  const next = loadDemoComplaints().map((item) => {
+    const step = item.timeline.findIndex((entry) => !entry.completed);
+    if (item.id !== id || step < 0) return item;
+    return {
+      ...item,
+      status: item.timeline[step].label as ComplaintRecord["status"],
+      timeline: item.timeline.map((entry, idx) =>
+        idx === step
+          ? { ...entry, completed: true, current: true, date: formatDateTime(new Date()) }
+          : { ...entry, current: false },
+      ),
+    };
+  });
+  saveDemoComplaints(next);
+  return next;
 }
 
 export function findDemoComplaintById(idQuery: string): ComplaintRecord | undefined {

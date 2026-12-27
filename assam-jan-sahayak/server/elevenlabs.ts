@@ -55,12 +55,20 @@ export async function createRealtimeSttSession(): Promise<{ token: string; model
   return { token, modelId: REALTIME_STT_MODELS[model] || model };
 }
 
+/** Reads complaint numbers digit by digit: DEMO-AS-2026-1042 -> "DEMO A S 2 0 2 6, 1 0 4 2". */
+function speakableIds(text: string): string {
+  return text.replace(/\bDEMO-AS-(\d{4})-(\d+)/g, (_match, year: string, serial: string) => {
+    const spell = (digits: string) => digits.split("").join(" ");
+    return `DEMO A S ${spell(year)}, ${spell(serial)}`;
+  });
+}
+
 export async function synthesizeSpeech(text: string): Promise<Buffer> {
   const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim() || "EXAVITQu4vr4xnSDxMaL";
   const response = await post(
     `/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=mp3_44100_128`,
     {
-      text,
+      text: speakableIds(text),
       model_id: process.env.ELEVENLABS_TTS_MODEL?.trim() || "eleven_v4_turbo",
       language_code: languageFromScript(text),
     },

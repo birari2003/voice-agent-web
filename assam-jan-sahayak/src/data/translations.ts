@@ -63,6 +63,22 @@ export interface TranslationBundle {
   noComplaintsMatch: string;
   followUpInChat: string;
   removeDemo: string;
+  complaintWordsLabel: string;
+  callerLabel: string;
+  addressLabel: string;
+  pincodeLabel: string;
+  languageLabel: string;
+  callLengthLabel: string;
+  recordingLabel: string;
+  conversationLabel: string;
+  progressLabel: string;
+  notGiven: string;
+  closeLabel: string;
+  recordingNote: string;
+  townHint: string;
+  stepReview: string;
+  stepAssigned: string;
+  nextStepDemo: string;
 }
 
 export const LANGUAGE_OPTIONS: Array<{ code: LanguageCode; label: string; native: string; bcp47: string }> = [
@@ -74,12 +90,12 @@ export const LANGUAGE_OPTIONS: Array<{ code: LanguageCode; label: string; native
 export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
   en: {
     brandName: "Assam Jan Sahayak",
-    heroLine1: "Your Voice,",
+    heroLine1: "Assam's Voice,",
     heroLine2Lead: "Our",
     heroLine2Accent: "Action",
     heroSubtitle: "Ask. Report. Get Help.",
     heroSupport: "A Smart AI Assistant for Every Citizen of Assam",
-    mascotBubble: "Namaskar! I am your Assam Sahayak. How can I help you today?",
+    mascotBubble: "Namaskar! I am Gargee, your assistant. How can I help you today?",
     quickHeadingShort: "Ask about:",
     serviceGarbageShort: "Garbage",
     serviceElectricityShort: "Electricity",
@@ -93,10 +109,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     prefillWater: "We are facing a water supply issue in our area. Can you help me?",
     prefillSchemes: "What welfare schemes are available for farmers and families in Assam?",
     prefillMore: "What other civic services and questions can you help me with?",
-    statusActive: "Voice Assistant Active",
+    statusActive: "Gargee is Active",
     statusListening: "Listening...",
     statusProcessing: "Understanding your request...",
-    statusSpeaking: "Assam Sahayak is speaking...",
+    statusSpeaking: "Gargee is speaking...",
     statusEnded: "Session Ready",
     tapToSpeakLine1: "Tap to Speak",
     tapToSpeakLine2: "or Click to Start",
@@ -133,17 +149,33 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     filterProgress: "In Progress",
     filterResolved: "Resolved",
     noComplaintsMatch: "No demo complaints match this filter.",
-    followUpInChat: "Follow up in assistant",
+    followUpInChat: "Ask Gargee",
     removeDemo: "Remove demo",
+    complaintWordsLabel: "Complaint, in the citizen's words",
+    callerLabel: "Name",
+    addressLabel: "Address",
+    pincodeLabel: "Pincode",
+    languageLabel: "Language",
+    callLengthLabel: "Conversation length",
+    recordingLabel: "Call recording",
+    conversationLabel: "The conversation",
+    progressLabel: "Status progress",
+    notGiven: "Not given",
+    closeLabel: "Close",
+    recordingNote: "Voice conversations are recorded and saved in this browser with your complaint.",
+    townHint: "Tap a problem in the town to report it",
+    stepReview: "Under review",
+    stepAssigned: "Team assigned",
+    nextStepDemo: "Move to next step (demo)",
   },
   as: {
     brandName: "অসম জন সহায়ক",
-    heroLine1: "আপোনাৰ কণ্ঠ,",
+    heroLine1: "অসমৰ কণ্ঠ,",
     heroLine2Lead: "আমাৰ",
     heroLine2Accent: "পদক্ষেপ",
     heroSubtitle: "সোধক। জনাওক। সহায় লওক।",
     heroSupport: "অসমৰ প্ৰতিজন নাগৰিকৰ বাবে স্মাৰ্ট এআই সহায়ক",
-    mascotBubble: "নমস্কাৰ! মই আপোনাৰ অসম সহায়ক। আজি কেনেকৈ সহায় কৰিব পাৰোঁ?",
+    mascotBubble: "নমস্কাৰ! মই গাৰ্গী, আপোনাৰ সহায়িকা। আজি কেনেকৈ সহায় কৰিব পাৰোঁ?",
     quickHeadingShort: "সোধক:",
     serviceGarbageShort: "জাৱৰ",
     serviceElectricityShort: "বিদ্যুৎ",
@@ -157,10 +189,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     prefillWater: "আমাৰ এলেকাত পানী যোগানৰ সমস্যা হৈ আছে। আপুনি সহায় কৰিব পাৰিবনে?",
     prefillSchemes: "অসমৰ কৃষক আৰু পৰিয়ালৰ বাবে কি কি চৰকাৰী কল্যাণ আঁচনি আছে?",
     prefillMore: "আপুনি আন কি কি নাগৰিক সেৱাত সহায় কৰিব পাৰে?",
-    statusActive: "ভইচ সহায়ক সক্ৰিয়",
+    statusActive: "গাৰ্গী সক্ৰিয়",
     statusListening: "শুনি আছোঁ...",
     statusProcessing: "আপোনাৰ অনুৰোধ বুজি আছোঁ...",
-    statusSpeaking: "অসম সহায়কে কৈ আছে...",
+    statusSpeaking: "গাৰ্গীয়ে কৈ আছে...",
     statusEnded: "প্ৰস্তুত আছে",
     tapToSpeakLine1: "কথা ক’বলৈ টিপক",
     tapToSpeakLine2: "বা আৰম্ভ কৰিবলৈ ক্লিক কৰক",
@@ -197,17 +229,33 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     filterProgress: "চলমান",
     filterResolved: "সমাধান",
     noComplaintsMatch: "এই ফিল্টাৰত কোনো ডেম’ অভিযোগ পোৱা নগ’ল।",
-    followUpInChat: "সহায়কত সোধক",
+    followUpInChat: "গাৰ্গীক সোধক",
     removeDemo: "আঁতৰাওক",
+    complaintWordsLabel: "নাগৰিকৰ নিজৰ কথাত অভিযোগ",
+    callerLabel: "নাম",
+    addressLabel: "ঠিকনা",
+    pincodeLabel: "পিনক’ড",
+    languageLabel: "ভাষা",
+    callLengthLabel: "কথা-বতৰাৰ সময়",
+    recordingLabel: "কথা-বতৰাৰ ৰেকৰ্ডিং",
+    conversationLabel: "কথা-বতৰা",
+    progressLabel: "অভিযোগৰ অগ্ৰগতি",
+    notGiven: "দিয়া হোৱা নাই",
+    closeLabel: "বন্ধ কৰক",
+    recordingNote: "কথা-বতৰা ৰেকৰ্ড কৰি অভিযোগৰ সৈতে এই ব্ৰাউজাৰত সংৰক্ষণ কৰা হয়।",
+    townHint: "অভিযোগ জনাবলৈ চহৰখনৰ সমস্যাটোত টিপক",
+    stepReview: "পৰীক্ষা চলি আছে",
+    stepAssigned: "দলক দিয়া হ’ল",
+    nextStepDemo: "পৰৱৰ্তী পৰ্যায়লৈ নিয়ক (ডেম’)",
   },
   hi: {
     brandName: "असम जन सहायक",
-    heroLine1: "आपकी आवाज़,",
+    heroLine1: "असम की आवाज़,",
     heroLine2Lead: "हमारी",
     heroLine2Accent: "पहल",
     heroSubtitle: "पूछें। बताएं। सहायता पाएं।",
     heroSupport: "असम के हर नागरिक के लिए स्मार्ट एआई सहायक",
-    mascotBubble: "नमस्कार! मैं आपका असम सहायक हूँ। आज क्या मदद कर सकता हूँ?",
+    mascotBubble: "नमस्कार! मैं गार्गी हूँ, आपकी सहायिका। आज क्या मदद कर सकती हूँ?",
     quickHeadingShort: "पूछें:",
     serviceGarbageShort: "कचरा",
     serviceElectricityShort: "बिजली",
@@ -221,10 +269,10 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     prefillWater: "हमारे इलाके में पानी की आपूर्ति बाधित है। क्या आप सहायता कर सकते हैं?",
     prefillSchemes: "असम में किसानों और परिवारों के लिए कौन-सी कल्याण योजनाएँ उपलब्ध हैं?",
     prefillMore: "आप किन अन्य नागरिक सेवाओं और प्रश्नों में सहायता कर सकते हैं?",
-    statusActive: "वॉइस सहायक सक्रिय",
-    statusListening: "सुन रहा हूँ...",
-    statusProcessing: "आपका अनुरोध समझ रहा हूँ...",
-    statusSpeaking: "असम सहायक बोल रहा है...",
+    statusActive: "गार्गी सक्रिय",
+    statusListening: "सुन रही हूँ...",
+    statusProcessing: "आपका अनुरोध समझ रही हूँ...",
+    statusSpeaking: "गार्गी बोल रही है...",
     statusEnded: "तैयार है",
     tapToSpeakLine1: "बोलने के लिए टैप करें",
     tapToSpeakLine2: "या शुरू करने के लिए क्लिक करें",
@@ -261,7 +309,23 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     filterProgress: "प्रगति पर",
     filterResolved: "हल हुई",
     noComplaintsMatch: "इस फ़िल्टर से कोई डेमो शिकायत नहीं मिली।",
-    followUpInChat: "सहायक से पूछें",
+    followUpInChat: "गार्गी से पूछें",
     removeDemo: "हटाएं",
+    complaintWordsLabel: "नागरिक के शब्दों में शिकायत",
+    callerLabel: "नाम",
+    addressLabel: "पता",
+    pincodeLabel: "पिनकोड",
+    languageLabel: "भाषा",
+    callLengthLabel: "बातचीत की अवधि",
+    recordingLabel: "बातचीत की रिकॉर्डिंग",
+    conversationLabel: "बातचीत",
+    progressLabel: "शिकायत की प्रगति",
+    notGiven: "नहीं दिया गया",
+    closeLabel: "बंद करें",
+    recordingNote: "बातचीत रिकॉर्ड करके शिकायत के साथ इसी ब्राउज़र में सहेजी जाती है।",
+    townHint: "शिकायत बताने के लिए शहर की समस्या पर टैप करें",
+    stepReview: "जाँच जारी",
+    stepAssigned: "टीम को सौंपी",
+    nextStepDemo: "अगले चरण पर ले जाएँ (डेमो)",
   },
 };

@@ -39,12 +39,14 @@ export async function sendAssistantMessage(params: SendMessageParams): Promise<A
         pendingComplaint: params.pendingComplaint || null,
         complaints: params.complaints
           .slice(0, 15)
-          .map(({ id, category, location, district, status }) => ({
+          .map(({ id, category, location, district, summary, status, createdAt }) => ({
             id,
             category,
             location,
             district,
+            summary,
             status,
+            createdAt,
           })),
       }),
       signal: params.signal,
@@ -92,6 +94,9 @@ export async function sendAssistantMessage(params: SendMessageParams): Promise<A
       locality: typeof rawDraft.locality === "string" ? rawDraft.locality : "",
       district: typeof rawDraft.district === "string" ? rawDraft.district : "",
       summary: typeof rawDraft.summary === "string" ? rawDraft.summary : "",
+      citizenName: typeof rawDraft.citizenName === "string" ? rawDraft.citizenName : "",
+      address: typeof rawDraft.address === "string" ? rawDraft.address : "",
+      pincode: typeof rawDraft.pincode === "string" ? rawDraft.pincode : "",
       readyToConfirm: Boolean(rawDraft.readyToConfirm),
       shouldRegisterDemo: Boolean(rawDraft.shouldRegisterDemo),
     },
