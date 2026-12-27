@@ -13,12 +13,27 @@ const timeoutMs = () => Number(process.env.ELEVENLABS_TIMEOUT_MS) || 30000;
 
 export const hasElevenLabsKey = () => Boolean(apiKey());
 
-/** Picks the spoken language from the script, so the voice always matches the text. */
-export function languageFromScript(text: string): "as" | "hi" | "en" {
-  const bengaliAssamese = text.match(/[\u0980-\u09FF]/g)?.length ?? 0;
+export type SpokenLanguage = "en" | "as" | "bn" | "hi";
+
+/** Assamese and Bengali share a script; only these letters tell them apart. */
+const ASSAMESE_LETTERS = /[\u09F0\u09F1]/; // ৰ ৱ
+const BENGALI_LETTERS = /\u09B0/; // র
+const isEastern = (language?: string) => language === "as" || language === "bn";
+
+/** True for text like "বেলতলা", which could be Assamese or Bengali. */
+export const isAssameseOrBengali = (text: string) =>
+  /[\u0980-\u09FF]/.test(text) && !ASSAMESE_LETTERS.test(text) && !BENGALI_LETTERS.test(text);
+
+/** The language of a text by its script. `selected` decides where Assamese and Bengali look the same. */
+export function languageFromScript(text: string, selected?: SpokenLanguage): SpokenLanguage {
+  const eastern = text.match(/[\u0980-\u09FF]/g)?.length ?? 0;
   const devanagari = text.match(/[\u0900-\u0963\u0966-\u097F]/g)?.length ?? 0;
-  if (!bengaliAssamese && !devanagari) return "en";
-  return bengaliAssamese >= devanagari ? "as" : "hi";
+  if (!eastern && !devanagari) return "en";
+  if (devanagari > eastern) return "hi";
+  if (ASSAMESE_LETTERS.test(text)) return "as";
+  // Speech recognition often writes Assamese with Bengali letters
+  if (isEastern(selected)) return selected!;
+  return BENGALI_LETTERS.test(text) ? "bn" : "as";
 }
 
 async function post(path: string, body?: unknown): Promise<Response> {
@@ -63,14 +78,17 @@ function speakableIds(text: string): string {
   });
 }
 
-export async function synthesizeSpeech(text: string): Promise<Buffer> {
+/** `replyLanguage` picks between Assamese and Bengali pronunciation. */
+export async function synthesizeSpeech(text: string, replyLanguage?: SpokenLanguage): Promise<Buffer> {
+  const script = languageFromScript(text);
+  const language = isEastern(script) && isEastern(replyLanguage) ? replyLanguage : script;
   const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim() || "EXAVITQu4vr4xnSDxMaL";
   const response = await post(
     `/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=mp3_44100_128`,
     {
       text: speakableIds(text),
       model_id: process.env.ELEVENLABS_TTS_MODEL?.trim() || "eleven_v4_turbo",
-      language_code: languageFromScript(text),
+      language_code: language,
     },
   );
   return Buffer.from(await response.arrayBuffer());

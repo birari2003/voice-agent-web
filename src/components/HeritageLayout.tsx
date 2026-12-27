@@ -341,7 +341,7 @@ export function HeritageLayout({
             </div>
 
             <section
-              aria-label="Assam Jan Sahayak Voice Assistant"
+              aria-label="Guwahati Jan Sahayak Voice Assistant"
               className="flex min-h-[460px] flex-1 flex-col overflow-hidden rounded-[28px] bg-white shadow-[0_24px_60px_-28px_rgba(18,56,43,0.5)] max-lg:h-[70dvh] lg:min-h-0"
             >
               <div className="flex items-center gap-3 bg-[#1B7F4E] px-4 py-2.5 text-white">

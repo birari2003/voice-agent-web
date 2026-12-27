@@ -1,5 +1,6 @@
 import { AssistantServiceError } from "./assistantService";
 import { recordPlayback, recordSamples } from "./recordingStore";
+import type { LanguageCode } from "../types";
 
 const REALTIME_STT_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
 const SAMPLE_RATE = 16000;
@@ -183,7 +184,7 @@ export function startVoiceRecognition(options: StartRecognitionOptions): Recogni
     const { token, modelId } = await (await postJson("/api/stt-token")).json();
     if (done) return;
 
-    // No language_code: ElevenLabs detects Assamese, Hindi or English by itself
+    // No language_code: ElevenLabs detects Assamese, Bengali, Hindi or English by itself
     const query = new URLSearchParams({
       model_id: modelId,
       token,
@@ -263,7 +264,11 @@ function splitForSpeech(text: string): string[] {
 }
 
 /** Resolves true when everything was spoken, false when it was stopped. Throws if speech fails. */
-export async function speakAssistantText(text: string, record = false): Promise<boolean> {
+export async function speakAssistantText(
+  text: string,
+  record = false,
+  language?: LanguageCode,
+): Promise<boolean> {
   stopAssistantSpeech();
   unlockAudio();
   const ctx = playbackCtx!;
@@ -273,7 +278,7 @@ export async function speakAssistantText(text: string, record = false): Promise<
   stopCurrentSpeech = stop;
 
   const load = async (piece: string) => {
-    const response = await postJson("/api/tts", { text: piece }, signal);
+    const response = await postJson("/api/tts", { text: piece, language }, signal);
     return ctx.decodeAudioData(await response.arrayBuffer());
   };
   const play = (buffer: AudioBuffer) =>

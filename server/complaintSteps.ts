@@ -1,0 +1,413 @@
+import type { AssistantReply, AssistantRequest, Draft, Language } from "./groq.ts";
+
+/**
+ * Everything Gargee can say without the AI. Groq only works out what the citizen means;
+ * the questions, the confirmation and the status come from here. That keeps replies short,
+ * saves tokens, and no complaint is registered without a name and an address.
+ *
+ * The place is one single answer: the draft keeps the whole address in `locality`.
+ */
+
+type Texts = Record<Language, string>;
+
+const ASK_PROBLEM: Texts = {
+  en: "What is the problem?",
+  as: "সমস্যাটো কি?",
+  bn: "সমস্যাটা কী?",
+  hi: "समस्या क्या है?",
+};
+const ASK_DETAILS: Record<Language, (what: string[]) => string> = {
+  en: (what) => `Please tell me your ${joined(what, "and")}.`,
+  as: (what) => `আপোনাৰ ${joined(what, "আৰু")} কওক।`,
+  bn: (what) => `আপনার ${joined(what, "ও")} বলুন।`,
+  hi: (what) => `अपना ${joined(what, "और")} बताइए।`,
+};
+const DETAIL_NAMES: Record<"name" | "address" | "pincode", Texts> = {
+  name: { en: "name", as: "নাম", bn: "নাম", hi: "नाम" },
+  address: { en: "full address", as: "সম্পূৰ্ণ ঠিকনা", bn: "পুরো ঠিকানা", hi: "पूरा पता" },
+  pincode: { en: "pincode", as: "পিনকোড", bn: "পিনকোড", hi: "पिनकोड" },
+};
+const ASK_REGISTER: Texts = {
+  en: "Shall I register it?",
+  as: "পঞ্জীয়ন কৰিমনে?",
+  bn: "নথিভুক্ত করব?",
+  hi: "दर्ज करूँ?",
+};
+/** Without a number: the app creates it afterwards. */
+const REGISTERED: Texts = {
+  en: "Registered in this demo app.",
+  as: "এই ডেমো এপত পঞ্জীয়ন হ’ল।",
+  bn: "এই ডেমো অ্যাপে নথিভুক্ত হয়েছে।",
+  hi: "इस डेमो ऐप में दर्ज हो गई।",
+};
+/** Said right after a complaint is registered. */
+const ANYTHING_ELSE: Texts = {
+  en: "Can I help you with anything else?",
+  as: "আন কিবা সহায় কৰিব পাৰোঁ নেকি?",
+  bn: "আর কোনো সাহায্য করতে পারি?",
+  hi: "क्या मैं आपकी और कोई मदद कर सकती हूँ?",
+};
+const GOODBYE: Texts = {
+  en: "Okay, thank you! Have a nice day.",
+  as: "ঠিক আছে, ধন্যবাদ! আপোনাৰ দিনটো শুভ হওক।",
+  bn: "ঠিক আছে, ধন্যবাদ! আপনার দিন শুভ হোক।",
+  hi: "ठीक है, धन्यवाद! आपका दिन शुभ हो।",
+};
+const ASK_CORRECTION: Texts = {
+  en: "What should I correct?",
+  as: "কি শুধৰাম?",
+  bn: "কী ঠিক করব?",
+  hi: "क्या सुधारूँ?",
+};
+const CANCELLED: Texts = {
+  en: "Okay, cancelled.",
+  as: "ঠিক আছে, বাতিল কৰিলোঁ।",
+  bn: "ঠিক আছে, বাতিল করলাম।",
+  hi: "ठीक है, रद्द कर दिया।",
+};
+const GREETING: Texts = {
+  en: "Hello! What is the problem?",
+  as: "নমস্কাৰ! সমস্যাটো কি?",
+  bn: "নমস্কার! সমস্যাটা কী?",
+  hi: "नमस्ते! समस्या क्या है?",
+};
+const EMERGENCY: Texts = {
+  en: "This is dangerous. Stay safe and call 112 now.",
+  as: "এয়া বিপদজনক। নিৰাপদে থাকক আৰু এতিয়াই ১১২ নম্বৰত ফোন কৰক।",
+  bn: "এটা বিপজ্জনক। নিরাপদে থাকুন আর এখনই ১১২ নম্বরে ফোন করুন।",
+  hi: "यह खतरनाक है। सुरक्षित रहें और अभी 112 पर फ़ोन करें।",
+};
+const NOT_UNDERSTOOD: Texts = {
+  en: "Sorry, please say that again.",
+  as: "অনুগ্ৰহ কৰি আকৌ কওক।",
+  bn: "অনুগ্রহ করে আবার বলুন।",
+  hi: "कृपया फिर से कहिए।",
+};
+/** Statuses as Gargee should say them; the app stores the English labels. */
+const IN_PROGRESS: Texts = { en: "work is in progress", as: "কাম চলি আছে", bn: "কাজ চলছে", hi: "काम जारी है" };
+export const SPOKEN_STATUS: Record<string, Texts> = {
+  "Demo Submitted": {
+    en: "registered, work has not started",
+    as: "পঞ্জীয়ন হৈছে, কাম আৰম্ভ হোৱা নাই",
+    bn: "নথিভুক্ত, কাজ শুরু হয়নি",
+    hi: "दर्ज है, काम शुरू नहीं हुआ",
+  },
+  "Under Review (Demo)": IN_PROGRESS,
+  "Assigned (Demo)": IN_PROGRESS,
+  "Resolved (Demo)": { en: "resolved", as: "সমাধান হৈছে", bn: "সমাধান হয়েছে", hi: "हल हो गई है" },
+};
+/** What citizens are told when they ask how long it takes. */
+const RESOLUTION_TIME: Texts = {
+  en: "It will be resolved within 48 hours.",
+  as: "৪৮ ঘণ্টাৰ ভিতৰত সমাধান হ’ব।",
+  bn: "৪৮ ঘণ্টার মধ্যে সমাধান হবে।",
+  hi: "48 घंटे के अंदर हल हो जाएगी।",
+};
+const ALREADY_RESOLVED: Texts = {
+  en: "It is already resolved.",
+  as: "ইতিমধ্যে সমাধান হৈছে।",
+  bn: "আগেই সমাধান হয়ে গেছে।",
+  hi: "यह पहले ही हल हो चुकी है।",
+};
+const PROBLEM_NAMES: Record<string, Texts> = {
+  Electricity: { en: "electricity problem", as: "বিদ্যুতৰ সমস্যা", bn: "বিদ্যুতের সমস্যা", hi: "बिजली की समस्या" },
+  "Garbage Collection": { en: "garbage problem", as: "জাৱৰৰ সমস্যা", bn: "আবর্জনার সমস্যা", hi: "कचरे की समस्या" },
+  "Road Issue": { en: "road problem", as: "পথৰ সমস্যা", bn: "রাস্তার সমস্যা", hi: "सड़क की समस्या" },
+  "Water Supply": { en: "water problem", as: "পানীৰ সমস্যা", bn: "জলের সমস্যা", hi: "पानी की समस्या" },
+  Streetlight: { en: "streetlight problem", as: "পথৰ লাইটৰ সমস্যা", bn: "রাস্তার আলোর সমস্যা", hi: "स्ट्रीट लाइट की समस्या" },
+  Drainage: { en: "drainage problem", as: "নলা-নৰ্দমাৰ সমস্যা", bn: "ড্রেনেজের সমস্যা", hi: "ड्रेनेज की समस्या" },
+};
+const OTHER_PROBLEM: Texts = { en: "other problem", as: "অন্য সমস্যা", bn: "অন্য সমস্যা", hi: "अन्य समस्या" };
+const COMPLAINT_NUMBER: Texts = {
+  en: "Complaint number",
+  as: "অভিযোগ নম্বৰ",
+  bn: "অভিযোগ নম্বর",
+  hi: "शिकायत नंबर",
+};
+
+function joined(items: string[], and: string): string {
+  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${and} ${items.at(-1)}`;
+}
+
+/** Sounds and words that are not a place, a name or an address, even together. */
+const FILLER_WORDS = new Set(
+  ("uh um umm hmm ah er my our the in area locality place here home house name address " +
+    "अ आ अं उम हम्म मेरे मेरा मेरी हमारे हमारा इलाके इलाका इलाक़े इलाक़ा में यहाँ यहां घर नाम पता " +
+    "অ আ উম মোৰ আমাৰ এলেকা এলেকাত ইয়াত ঘৰ নাম ঠিকনা আমার আমাদের এলাকা এলাকায় এখানে বাড়ি ঠিকানা assam असम आसाम অসম").split(" "),
+);
+const NOT_GIVEN =
+  /not (given|provided|known|available|specified)|unknown|^n\/?a$|^none$|नहीं (दिया|बताया|पता|मालूम)|अज्ञात|দিয়া নাই|দিয়া হোৱা নাই|কোৱা নাই|দেওয়া হয়নি|বলা হয়নি|জানা নেই|অজ্ঞাত/i;
+
+/** Empties a value that does not really tell anything, such as "अ" or "not given". */
+export function cleanDetail(value: string): string {
+  const text = value.trim().normalize("NFC");
+  const words = text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const useful = words.some((word) => !FILLER_WORDS.has(word) && (word.length > 1 || /\p{N}/u.test(word)));
+  return useful && !NOT_GIVEN.test(text) ? text : "";
+}
+
+/** True when the place was copied from an older complaint instead of said by the citizen. */
+function isFromOldComplaint(locality: string, req: AssistantRequest): boolean {
+  const place = locality.toLowerCase();
+  const said = [req.message, ...req.history.filter((h) => h.role === "user").map((h) => h.content)];
+  return (
+    req.complaints.some((item) => item.location?.trim().toLowerCase() === place) &&
+    !said.some((text) => text.toLowerCase().includes(place))
+  );
+}
+
+/** What Groq found in the latest message. Empty when the citizen did not say it. */
+export interface Understood {
+  intent: "complaint" | "status" | "time" | "cancel" | "emergency" | "other";
+  reply: string;
+  lang: Language;
+  category: string;
+  problem: string;
+  name: string;
+  address: string;
+  pincode: string;
+  id: string;
+  agrees: boolean;
+}
+
+const EMPTY_DRAFT: Draft = {
+  category: "",
+  locality: "",
+  district: "",
+  summary: "",
+  citizenName: "",
+  address: "",
+  pincode: "",
+};
+
+function answer(
+  language: Language,
+  reply: string,
+  intent: AssistantReply["intent"],
+  draft: Draft | null,
+  extra: { register?: boolean; done?: boolean; ready?: boolean; trackingId?: string } = {},
+): AssistantReply {
+  return {
+    language,
+    reply,
+    intent,
+    conversationDone: Boolean(extra.done),
+    needsOfficialVerification: false,
+    trackingQueryId: extra.trackingId ?? "",
+    complaintDraft: {
+      ...(draft ?? EMPTY_DRAFT),
+      readyToConfirm: Boolean(extra.ready),
+      shouldRegisterDemo: Boolean(extra.register),
+    },
+    suggestedFollowUps: [],
+  };
+}
+
+const lastReply = (req: AssistantRequest) =>
+  req.history.filter((h) => h.role === "assistant").at(-1)?.content.trim() ?? "";
+/** The language of the confirmation question, when that was the last thing said. */
+const askedToConfirmIn = (req: AssistantRequest) =>
+  (Object.keys(ASK_REGISTER) as Language[]).find((lang) => lastReply(req).endsWith(ASK_REGISTER[lang]));
+/** The language of "anything else?", when that was the last thing said. */
+const askedForMoreIn = (req: AssistantRequest) =>
+  (Object.keys(ANYTHING_ELSE) as Language[]).find((lang) => lastReply(req).endsWith(ANYTHING_ELSE[lang]));
+const register = (lang: Language, draft: Draft | null) =>
+  answer(lang, `${REGISTERED[lang]} ${ANYTHING_ELSE[lang]}`, "civic_complaint", draft, { register: true });
+const sayGoodbye = (lang: Language) => answer(lang, GOODBYE[lang], "general_info", null, { done: true });
+const isComplete = (d: Draft | null) =>
+  Boolean(d?.category && d.locality && d.citizenName);
+
+const wasAskedFor = (detail: keyof typeof DETAIL_NAMES, req: AssistantRequest) =>
+  req.history.some(
+    (h) =>
+      h.role === "assistant" &&
+      Object.values(DETAIL_NAMES[detail]).some((words) => h.content.includes(words)),
+  );
+
+/** "Beltola" alone is only an area; it is accepted once the full address has been asked for. */
+function isAddressEnough(address: string, req: AssistantRequest): boolean {
+  if (!address) return false;
+  return wasAskedFor("address", req) || /\p{N}/u.test(address) || address.split(/\s+/).length >= 3;
+}
+
+/** The next short question, or the confirmation once everything is known. */
+function continueComplaint(draft: Draft, req: AssistantRequest, lang: Language): AssistantReply {
+  if (!draft.category) return answer(lang, ASK_PROBLEM[lang], "civic_complaint", draft);
+
+  const missing = [
+    !draft.citizenName && DETAIL_NAMES.name[lang],
+    !isAddressEnough(draft.locality, req) && DETAIL_NAMES.address[lang],
+    // Asked once only: a complaint is accepted without it
+    !draft.pincode && !wasAskedFor("pincode", req) && DETAIL_NAMES.pincode[lang],
+  ].filter((words): words is string => Boolean(words));
+  if (missing.length) return answer(lang, ASK_DETAILS[lang](missing), "civic_complaint", draft);
+
+  const details = [draft.citizenName, draft.locality, draft.pincode.split("").join(" ")]
+    .filter(Boolean)
+    .join(", ");
+  const stop = lang === "en" ? "." : "।";
+  return answer(lang, `${details}${stop} ${ASK_REGISTER[lang]}`, "civic_complaint", draft, { ready: true });
+}
+
+/** Adds the exact address to an area given earlier; a correction replaces the old address. */
+function mergeAddress(heard: string, req: AssistantRequest): string {
+  const before = req.pendingComplaint?.locality ?? "";
+  const correcting = askedToConfirmIn(req) || Object.values(ASK_CORRECTION).includes(lastReply(req));
+  if (!heard || !before || correcting || heard.includes(before)) return heard || before;
+  return before.includes(heard) ? before : `${heard}, ${before}`;
+}
+
+/** Only the number, the problem and its status. The last four digits are read one by one. */
+function tellStatus(item: Record<string, string>, req: AssistantRequest, lang: Language): AssistantReply {
+  const number = item.id.slice(-4).split("").join(" ");
+  const problem = (PROBLEM_NAMES[item.category] ?? OTHER_PROBLEM)[lang];
+  const status = SPOKEN_STATUS[item.status]?.[lang] ?? item.status;
+  const stop = lang === "en" ? "." : "।";
+  return answer(
+    lang,
+    `${COMPLAINT_NUMBER[lang]} ${number}, ${problem}, ${status}${stop}`,
+    "track_complaint",
+    req.pendingComplaint,
+    { trackingId: item.id },
+  );
+}
+
+/** "In how many days?", but not "for how many days has it been like this". */
+const ASKS_TIME =
+  /how (many|much) (more )?(days|hours|time)(?! (has|have|since))|how long (will|would|does|to|until|till)|(by when|when will|when would)|(कितने|कितना) (दिन(?!ों)|दिनों|घंटे|घंटों|समय|टाइम|वक्त)(?!\s*से)|कब (तक|ठीक|हल|होग|सुलझ)|kitne (din|dino|ghante)(?! se)\b|kab (tak|theek|thik|hal|hoga|hogi)\b|কিমান (দিনত|দিনৰ ভিতৰত|সময় লাগিব|ঘণ্টা)|কেতিয়ালৈ|কেতিয়া (সমাধান|ঠিক|হব|হ['’]ব)|কত (দিনে|দিনের মধ্যে|দিন লাগবে|সময় লাগবে|ঘণ্টা)|কবে (সমাধান|ঠিক|হবে)|কতক্ষণ/iu;
+
+function tellTime(req: AssistantRequest, lang: Language): AssistantReply {
+  const resolved = Object.values(SPOKEN_STATUS["Resolved (Demo)"]).some((status) =>
+    lastReply(req).includes(`, ${status}`),
+  );
+  const reply = resolved ? ALREADY_RESOLVED[lang] : RESOLUTION_TIME[lang];
+  return answer(lang, reply, "track_complaint", req.pendingComplaint);
+}
+
+const wordSet = (words: string) => new Set(words.normalize("NFC").split(" "));
+const YES = wordSet(
+  "yes yeah yep ok okay sure correct right confirm register हाँ हां हा जी ठीक सही बिल्कुल दर्ज হয় হব ঠিক অঁ বাৰু পঞ্জীয়ন হ্যাঁ হ্যা আচ্ছা করুন নথিভুক্ত",
+);
+const YES_EXTRA = wordSet("please do it that is है कर करो करें कीजिए दो दीजिए दीजिये আছে কৰক কৰি দিয়ক করে দিন হবে");
+const NO = wordSet("no nope नहीं नही ना নহয় না নালাগে নয় নাহ");
+/** Nothing more is needed: "no", "thanks" and the like, and otherwise only filler. */
+const FINISHED = wordSet(
+  "nothing thanks thank thats bas nahi बस धन्यवाद शुक्रिया थैंक्यू ধন্যবাদ একো নাই নেই",
+);
+/** Only "okay": she asks once more whether anything else is needed before saying goodbye. */
+const OKAY = wordSet("ok okay fine theek thik ठीक ओके अच्छा ঠিক বাৰু আচ্ছা");
+const FINISHED_EXTRA = wordSet(
+  "you all that is its else more very much hai ji kuch aur कुछ और कोई है जी हो गया इतना ही मदद चाहिए बहुत সেইটোৱেই আৰু আন কিবা লাগে আছে আর কিছু কোনো লাগবে এটুকুই",
+);
+/** A clear yes. "Okay" is not one here. */
+const WANTS_MORE = wordSet("yes yeah yep हाँ हां हा হয় অঁ হ্যাঁ হ্যা");
+const HELLO = wordSet("hello hi hey namaste namaskar good morning afternoon evening नमस्ते नमस्कार हेलो हैलो নমস্কাৰ হেল্লো হেল্ল নমস্কার হ্যালো gargee गार्गी গাৰ্গী গার্গী");
+
+/** Answers simple messages without calling Groq at all. */
+export function answerWithoutAi(req: AssistantRequest, lang: Language): AssistantReply | undefined {
+  const words =
+    req.message.toLowerCase().normalize("NFC").replace(/['’]/g, "").match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  if (!words.length) return undefined;
+  const known = req.pendingComplaint;
+
+  const spoken = askedToConfirmIn(req);
+  if (isComplete(known) && spoken) {
+    if (words.some((w) => YES.has(w)) && words.every((w) => YES.has(w) || YES_EXTRA.has(w))) {
+      return register(spoken, known);
+    }
+    if (words.every((w) => NO.has(w))) return answer(spoken, ASK_CORRECTION[spoken], "civic_complaint", known);
+  }
+  const moreIn = askedForMoreIn(req);
+  const last = lastReply(req);
+  if (!known && last) {
+    const finished = (w: string) => NO.has(w) || FINISHED.has(w);
+    const isClosing =
+      words.some((w) => finished(w) || OKAY.has(w)) &&
+      words.every((w) => finished(w) || OKAY.has(w) || FINISHED_EXTRA.has(w));
+    if (isClosing && moreIn) {
+      // A second "okay" to the same question ends it too, or she would ask forever
+      const askedAgain = last === ANYTHING_ELSE[moreIn];
+      return words.some(finished) || askedAgain
+        ? sayGoodbye(moreIn)
+        : answer(moreIn, ANYTHING_ELSE[moreIn], "general_info", null);
+    }
+    // After an answer, such as a status; but not when she has just asked something else
+    if (isClosing && !last.endsWith("?")) return answer(lang, ANYTHING_ELSE[lang], "general_info", null);
+    if (moreIn && words.some((w) => WANTS_MORE.has(w)) && words.every((w) => YES.has(w) || YES_EXTRA.has(w))) {
+      return answer(moreIn, ASK_PROBLEM[moreIn], "civic_complaint", null);
+    }
+  }
+  if (ASKS_TIME.test(req.message.normalize("NFC"))) return tellTime(req, lang);
+  if (known) return undefined;
+
+  if (words.every((w) => HELLO.has(w))) return answer(lang, GREETING[lang], "greeting", null);
+
+  const id = req.message.match(/DEMO-AS-\d{4}-\d+/i)?.[0].toUpperCase();
+  const item = id && req.complaints.find((c) => c.id === id);
+  return item ? tellStatus(item, req, lang) : undefined;
+}
+
+/** Words that show real danger, in English, Hindi, Assamese, Bengali and Hindi typed in English letters. */
+const DANGER =
+  /\b(fire|burning|smoke|live wire|wire fell|fallen wire|shock|electrocut\w*|accident|injur\w*|bleeding|blood|ambulance|flood\w*|drown\w*|gas leak|collaps\w*|dying|attack\w*|emergency|danger\w*|help me|aag|current lag\w*|khatra)\b|आग(?!े)|करंट|झटका|तार (गिर|टूट)|धुआँ|धुआं|दुर्घटना|एक्सीडेंट|घायल|खून|एम्बुलेंस|एंबुलेंस|बाढ़|डूब|गैस|हमला|मर (रह|गय)|बचाओ|खतर|ख़तर|इमरजेंसी|জুই|কাৰেণ্ট|তাঁৰ (ছিঙ|পৰ)|ধোঁৱা|দুৰ্ঘটনা|আঘাত|আহত|এম্বুলেন্স|বানপানী|ডুব|গেছ|আক্ৰমণ|বচাওক|বিপদ|আগুন|কারেন্ট|শক (লাগ|খে)|তার (ছিঁ|পড়)|ধোঁয়া|দুর্ঘটনা|রক্ত|অ্যাম্বুলেন্স|বন্যা|গ্যাস|আক্রমণ|বাঁচা/iu;
+
+/**
+ * The AI sometimes takes a plain answer, such as an address, for an emergency. In the middle
+ * of a complaint that is believed only when the citizen mentions danger.
+ */
+function withoutFalseAlarm(heard: Understood, req: AssistantRequest): Understood {
+  if (heard.intent !== "emergency" || !req.pendingComplaint || DANGER.test(req.message.normalize("NFC"))) {
+    return heard;
+  }
+  const gaveNothing = !heard.address && !heard.name && !heard.pincode;
+  return {
+    ...heard,
+    intent: "complaint",
+    address: gaveNothing ? req.message.replace(/[\s.।]+$/, "").slice(0, 200) : heard.address,
+  };
+}
+
+/** Turns what Groq understood into Gargee's reply. */
+export function answerFrom(understood: Understood, req: AssistantRequest): AssistantReply {
+  const heard = withoutFalseAlarm(understood, req);
+  const { lang } = heard;
+  const known = req.pendingComplaint;
+
+  switch (heard.intent) {
+    case "emergency":
+      return answer(lang, EMERGENCY[lang], "emergency", known);
+    case "cancel":
+      if (!known && askedForMoreIn(req)) return sayGoodbye(lang);
+      return answer(lang, CANCELLED[lang], "general_info", null);
+    case "time":
+      return tellTime(req, lang);
+    case "status": {
+      const digits = heard.id.replace(/\D/g, "");
+      const item = digits && req.complaints.find((c) => c.id.endsWith(digits.slice(-4)));
+      if (item) return tellStatus(item, req, lang);
+      return answer(lang, heard.reply.trim() || NOT_UNDERSTOOD[lang], "track_complaint", known);
+    }
+    case "complaint": {
+      let address = cleanDetail(heard.address);
+      if (isFromOldComplaint(address, req)) address = "";
+      const found: Partial<Draft> = {
+        category: heard.category,
+        summary: heard.problem.trim(),
+        locality: mergeAddress(address, req),
+        citizenName: cleanDetail(heard.name),
+        pincode: heard.pincode,
+      };
+      const news = Object.entries(found).filter(([, value]) => value);
+      const draft: Draft = { ...EMPTY_DRAFT, ...known, ...Object.fromEntries(news) };
+      const changed = news.some(
+        ([field, value]) => field !== "summary" && known?.[field as keyof Draft] !== value,
+      );
+      if (heard.agrees && !changed && isComplete(known) && askedToConfirmIn(req)) {
+        return register(lang, known);
+      }
+      return continueComplaint(draft, req, lang);
+    }
+    default:
+      return answer(lang, heard.reply.trim() || NOT_UNDERSTOOD[lang], "general_info", known);
+  }
+}

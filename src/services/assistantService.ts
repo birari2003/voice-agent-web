@@ -1,3 +1,4 @@
+import { LANGUAGE_OPTIONS } from "../data/translations";
 import { AssistantApiResponse, ComplaintDraft, ComplaintRecord, LanguageCode } from "../types";
 
 export interface AssistantHistoryItem {
@@ -87,6 +88,8 @@ export async function sendAssistantMessage(params: SendMessageParams): Promise<A
   return {
     reply: typeof data.reply === "string" ? data.reply : "",
     intent: (typeof data.intent === "string" ? data.intent : "general_info") as AssistantApiResponse["intent"],
+    language: LANGUAGE_OPTIONS.find((opt) => opt.code === data.language)?.code,
+    conversationDone: Boolean(data.conversationDone),
     needsOfficialVerification: Boolean(data.needsOfficialVerification),
     trackingQueryId: typeof data.trackingQueryId === "string" ? data.trackingQueryId : "",
     complaintDraft: {

@@ -68,7 +68,7 @@ app.post("/api/tts", async (req, res) => {
     return;
   }
   try {
-    res.type("audio/mpeg").send(await synthesizeSpeech(speech));
+    res.type("audio/mpeg").send(await synthesizeSpeech(speech, isLanguage(req.body?.language) ? req.body.language : undefined));
   } catch (err) {
     sendError(res, err);
   }
@@ -158,7 +158,7 @@ async function startServer() {
   }
 
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Assam Jan Sahayak server listening on http://localhost:${PORT}`);
+    console.log(`Guwahati Jan Sahayak server listening on http://localhost:${PORT}`);
   });
 }
 

@@ -83,7 +83,7 @@ export function RegisteredComplaintsPanel({
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.45, delay: 0.12, ease: "easeOut" }}
       aria-label={t.complaintsHeading}
-      className="glass-panel flex h-full max-h-[675px] flex-col rounded-[32px] p-4 sm:p-5"
+      className="glass-panel flex h-full max-h-[710px] flex-col rounded-[32px] p-4 sm:p-5"
     >
       {/* Panel Header */}
       <div className="flex items-start justify-between gap-3">

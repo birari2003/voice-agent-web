@@ -59,7 +59,7 @@ export function createDemoComplaintRecord(
   const now = new Date();
   const category = draft.category.trim() || "General Civic Issue";
   const location = draft.locality.trim() || "Provided locality";
-  const district = draft.district.trim() || "Assam";
+  const district = draft.district.trim() || "Guwahati";
   const summary =
     draft.summary.trim() || `Demo ${category.toLowerCase()} issue reported in ${location}.`;
 

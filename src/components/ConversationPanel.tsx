@@ -112,7 +112,7 @@ export function ConversationPanel({
       initial={{ opacity: 0, y: 16 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.45, delay: 0.08, ease: "easeOut" }}
-      aria-label="Assam Jan Sahayak Voice Assistant"
+      aria-label="Guwahati Jan Sahayak Voice Assistant"
       className="relative z-20 flex h-full w-full flex-col"
     >
       {/* Full-width Luminous Studio Glass Panel utilizing the entire left column */}

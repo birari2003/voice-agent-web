@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MotionConfig } from "framer-motion";
 import { ComplaintDetailsModal } from "./components/ComplaintDetailsModal";
-import { ConversationPanel } from "./components/ConversationPanel";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
-import { HeritageLayout } from "./components/HeritageLayout";
+// import { HeritageLayout } from "./components/HeritageLayout";
 import { HeroSection } from "./components/HeroSection";
+import { MapStage } from "./components/MapStage";
 import { RegisteredComplaintsPanel } from "./components/RegisteredComplaintsPanel";
-import { TownLayout } from "./components/TownLayout";
+// import { TownLayout } from "./components/TownLayout";
 import { LANGUAGE_OPTIONS, TRANSLATIONS } from "./data/translations";
 import { sendAssistantMessage } from "./services/assistantService";
 import {
-  advanceDemoComplaint,
+  // advanceDemoComplaint,
   createDemoComplaintRecord,
   deleteDemoComplaintRecord,
   loadDemoComplaints,
@@ -43,8 +43,16 @@ function makeMessageId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-/** The Theme button goes through these in order */
-const THEMES: ThemeMode[] = ["sky", "heritage", "town"];
+/**
+ * The Theme button goes through these in order, and is hidden when there is only one.
+ * Themes 2 and 3 are switched off. To bring them back, uncomment every line in this
+ * file marked "THEMES 2 & 3", plus the two layout imports and advanceDemoComplaint.
+ */
+const THEMES: ThemeMode[] = [
+  "sky",
+  // "heritage", // THEMES 2 & 3
+  // "town", // THEMES 2 & 3
+];
 
 const DRAFT_FIELDS = [
   "category",
@@ -65,11 +73,6 @@ function mergeDraft(known: DraftFields | null, heard: DraftFields): DraftFields 
   return merged;
 }
 
-function languageOf(text: string): LanguageCode {
-  if (/[\u0980-\u09FF]/.test(text)) return "as";
-  return /[\u0900-\u097F]/.test(text) ? "hi" : "en";
-}
-
 function nowTime(): string {
   return new Date().toLocaleTimeString("en-IN", {
     hour: "2-digit",
@@ -86,6 +89,7 @@ function createInitialMessages(lang: LanguageCode): ChatMessageItem[] {
       text: TRANSLATIONS[lang].mascotBubble,
       timestamp: nowTime(),
       intent: "greeting",
+      language: lang,
     },
   ];
 }
@@ -105,9 +109,9 @@ export default function App() {
   );
   const [inputValue, setInputValue] = useState("");
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
-  const [interimTranscript, setInterimTranscript] = useState("");
+  const [, setInterimTranscript] = useState("");
   const [volumeLevel, setVolumeLevel] = useState(0);
-  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const [, setSpeakingMessageId] = useState<string | null>(null);
   const [sessionEnded, setSessionEnded] = useState(false);
   const [complaints, setComplaints] = useState<ComplaintRecord[]>(() =>
     loadDemoComplaints(),
@@ -123,6 +127,9 @@ export default function App() {
   const rightPanelRef = useRef<HTMLDivElement | null>(null);
   // True during a hands-free conversation: after each spoken reply, listen again
   const handsFreeRef = useRef(false);
+  const endConversationRef = useRef<() => void>(() => {});
+  /** Gargee introduces herself once per conversation */
+  const greetedRef = useRef(false);
   /** When the citizen first spoke or typed about the current complaint */
   const callStartRef = useRef<number | null>(null);
   const voiceSupported = isVoiceInputSupported();
@@ -166,12 +173,13 @@ export default function App() {
       setVoiceState("speaking");
       let finished = false;
       try {
-        finished = await speakAssistantText(msg.text, record);
+        finished = await speakAssistantText(msg.text, record, msg.language);
         // Stopped by the user: whoever stopped it has already set the next state
         if (!finished) return false;
       } catch (err) {
         console.error("Could not speak the reply:", err);
-        showVoiceError(t.voiceFailed);
+        // Show what could not be spoken, or the reply would be lost
+        showVoiceError(`${msg.text}\n\n${t.voiceFailed}`);
       }
       setSpeakingMessageId(null);
       setVoiceState("idle");
@@ -180,21 +188,23 @@ export default function App() {
     [showVoiceError, t],
   );
 
-  const handleReplayMessage = useCallback(
-    (msg: ChatMessageItem) => {
-      stopAllAudio();
-      abortRef.current?.abort();
-      void speakMessage(msg);
-    },
-    [speakMessage, stopAllAudio],
-  );
+  // THEMES 2 & 3: used by their chat (also name interimTranscript and speakingMessageId above)
+  // const handleReplayMessage = useCallback(
+    // (msg: ChatMessageItem) => {
+      // stopAllAudio();
+      // abortRef.current?.abort();
+      // void speakMessage(msg);
+    // },
+    // [speakMessage, stopAllAudio],
+  // );
 
-  const handleStopSpeaking = useCallback(() => {
-    handsFreeRef.current = false;
-    stopAssistantSpeech();
-    setSpeakingMessageId(null);
-    setVoiceState((prev) => (prev === "speaking" ? "idle" : prev));
-  }, []);
+  // THEMES 2 & 3
+  // const handleStopSpeaking = useCallback(() => {
+    // handsFreeRef.current = false;
+    // stopAssistantSpeech();
+    // setSpeakingMessageId(null);
+    // setVoiceState((prev) => (prev === "speaking" ? "idle" : prev));
+  // }, []);
 
   const focusComplaintInList = useCallback((id: string) => {
     if (!id) return;
@@ -214,6 +224,7 @@ export default function App() {
       if (!text) return;
 
       stopAllAudio();
+      if (!viaVoice) unlockAudio();
       handsFreeRef.current = viaVoice;
       abortRef.current?.abort();
       const controller = new AbortController();
@@ -230,7 +241,10 @@ export default function App() {
         viaVoice,
       };
 
+      // A registered complaint is finished: the next one must not reuse its name or address.
+      // Only Gargee's "registered, anything else?" stays, so that "no" can be understood.
       const history = messages
+        .slice(Math.max(0, messages.findLastIndex((m) => m.complaintCard)))
         .filter((m) => !m.isError)
         .map((m) => ({ role: m.role, text: m.text }));
 
@@ -263,7 +277,7 @@ export default function App() {
             { ...merged, readyToConfirm: false, shouldRegisterDemo: true },
             {
               originalWords: originalWords || text,
-              language: languageOf(originalWords || text),
+              language: result.language ?? language,
               durationSec: Math.round((Date.now() - (callStartRef.current ?? Date.now())) / 1000),
               transcript: [
                 ...messages.slice(lastCard + 1).filter((m) => !m.isError),
@@ -294,6 +308,7 @@ export default function App() {
           text: result.reply,
           timestamp: nowTime(),
           intent: result.intent,
+          language: result.language,
           needsOfficialVerification: result.needsOfficialVerification,
           trackingQueryId: result.trackingQueryId || undefined,
           complaintCard,
@@ -303,18 +318,21 @@ export default function App() {
         setMessages((prev) => [...prev, assistantMsg]);
         if (result.trackingQueryId) focusComplaintInList(result.trackingQueryId);
 
+        // The conversation is not on screen, so typed messages are answered aloud too
+        const finished = await speakMessage(assistantMsg, viaVoice);
         if (viaVoice) {
-          const finished = await speakMessage(assistantMsg, true);
           if (complaintCard) {
             if (currentRecording() === recording) resetRecording();
             saveRecording(complaintCard.id, recording).catch((err) =>
               console.error("Could not save the recording:", err),
             );
           }
-          if (finished && handsFreeRef.current) startListeningRef.current();
-        } else {
-          setVoiceState("idle");
+          if (finished && handsFreeRef.current && !result.conversationDone) {
+            startListeningRef.current();
+          }
         }
+        // Ready for the next citizen: the next tap on the mic starts with the greeting
+        if (finished && result.conversationDone) endConversationRef.current();
       } catch (err) {
         // Cancelled by a newer message or by ending the conversation
         if (controller.signal.aborted) return;
@@ -405,14 +423,32 @@ export default function App() {
 
     // While the assistant is speaking, this interrupts it and listens
     unlockAudio();
+
+    // A new conversation: Gargee introduces herself first, then listens
+    if (voiceState === "idle" && !greetedRef.current && !messages.some((m) => m.role === "user")) {
+      greetedRef.current = true;
+      stopAllAudio();
+      resetRecording();
+      handsFreeRef.current = true;
+      callStartRef.current = Date.now();
+      setSessionEnded(false);
+      const greeting = createInitialMessages(language);
+      setMessages(greeting);
+      void speakMessage(greeting[0], true).then((finished) => {
+        if (finished && handsFreeRef.current) startListeningRef.current();
+      });
+      return;
+    }
+
     startListening();
-  }, [startListening, voiceState, voiceSupported]);
+  }, [language, messages, speakMessage, startListening, stopAllAudio, voiceState, voiceSupported]);
 
   const handleEndConversation = useCallback(() => {
     stopAllAudio();
     abortRef.current?.abort();
     setVoiceState("idle");
     setSessionEnded(true);
+    greetedRef.current = false;
     callStartRef.current = null;
     resetRecording();
     setPendingComplaint(null);
@@ -426,6 +462,10 @@ export default function App() {
       },
     ]);
   }, [language, stopAllAudio]);
+
+  useEffect(() => {
+    endConversationRef.current = handleEndConversation;
+  });
 
   const handleLanguageChange = useCallback(
     (nextLang: LanguageCode) => {
@@ -486,15 +526,16 @@ export default function App() {
     [],
   );
 
-  const handleAdvanceDemo = useCallback(
-    (id: string) => {
-      setComplaints(advanceDemoComplaint(id));
-      // Close the popup so the repair is visible in the town
-      setOpenComplaintId("");
-      focusComplaintInList(id);
-    },
-    [focusComplaintInList],
-  );
+  // THEMES 2 & 3: moves a demo complaint to its next step
+  // const handleAdvanceDemo = useCallback(
+    // (id: string) => {
+      // setComplaints(advanceDemoComplaint(id));
+      // // Close the popup so the repair is visible in the town
+      // setOpenComplaintId("");
+      // focusComplaintInList(id);
+    // },
+    // [focusComplaintInList],
+  // );
 
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => {
@@ -518,45 +559,47 @@ export default function App() {
       onClose={() => setOpenComplaintId("")}
       onFollowUp={handleFollowUpComplaint}
       onDelete={handleDeleteDemo}
-      onAdvance={theme === "town" ? handleAdvanceDemo : undefined}
+      // THEMES 2 & 3
+      // onAdvance={theme === "town" ? handleAdvanceDemo : undefined}
     />
   );
 
-  if (theme !== "sky") {
-    const ThemeLayout = theme === "town" ? TownLayout : HeritageLayout;
-    return (
-      <MotionConfig reducedMotion="user">
-        <ThemeLayout
-          language={language}
-          onLanguageChange={handleLanguageChange}
-          onToggleTheme={handleToggleTheme}
-          onSelectPrefill={handlePrefillQuestion}
-          messages={messages}
-          inputValue={inputValue}
-          onInputChange={setInputValue}
-          onSendMessage={handleSendMessage}
-          voiceState={voiceState}
-          interimTranscript={interimTranscript}
-          volumeLevel={volumeLevel}
-          voiceSupported={voiceSupported}
-          speakingMessageId={speakingMessageId}
-          sessionEnded={sessionEnded}
-          onMicClick={handleMicClick}
-          onEndConversation={handleEndConversation}
-          onReplayMessage={handleReplayMessage}
-          onStopSpeaking={handleStopSpeaking}
-          complaints={complaints}
-          highlightedComplaintId={highlightedComplaintId}
-          onSelectComplaintId={setOpenComplaintId}
-          onTrackComplaint={focusComplaintInList}
-          t={t}
-          inputRef={inputRef}
-          rightPanelRef={rightPanelRef}
-        />
-        {detailsModal}
-      </MotionConfig>
-    );
-  }
+  // THEMES 2 & 3: their page layouts
+  // if (theme !== "sky") {
+    // const ThemeLayout = theme === "town" ? TownLayout : HeritageLayout;
+    // return (
+      // <MotionConfig reducedMotion="user">
+        // <ThemeLayout
+          // language={language}
+          // onLanguageChange={handleLanguageChange}
+          // onToggleTheme={handleToggleTheme}
+          // onSelectPrefill={handlePrefillQuestion}
+          // messages={messages}
+          // inputValue={inputValue}
+          // onInputChange={setInputValue}
+          // onSendMessage={handleSendMessage}
+          // voiceState={voiceState}
+          // interimTranscript={interimTranscript}
+          // volumeLevel={volumeLevel}
+          // voiceSupported={voiceSupported}
+          // speakingMessageId={speakingMessageId}
+          // sessionEnded={sessionEnded}
+          // onMicClick={handleMicClick}
+          // onEndConversation={handleEndConversation}
+          // onReplayMessage={handleReplayMessage}
+          // onStopSpeaking={handleStopSpeaking}
+          // complaints={complaints}
+          // highlightedComplaintId={highlightedComplaintId}
+          // onSelectComplaintId={setOpenComplaintId}
+          // onTrackComplaint={focusComplaintInList}
+          // t={t}
+          // inputRef={inputRef}
+          // rightPanelRef={rightPanelRef}
+        // />
+        // {detailsModal}
+      // </MotionConfig>
+    // );
+  // }
 
   return (
     <MotionConfig reducedMotion="user">
@@ -580,91 +623,37 @@ export default function App() {
         <Header
           language={language}
           onLanguageChange={handleLanguageChange}
-          onSelectPrefill={handlePrefillQuestion}
-          onToggleTheme={handleToggleTheme}
+          onToggleTheme={THEMES.length > 1 ? handleToggleTheme : undefined}
           t={t}
         />
 
-        {/* Balanced Two-Column Main Workspace: LEFT = Mascot + Spacious Voice Assistant, RIGHT = Registered Complaints */}
+        {/* LEFT = Guwahati map, Gargee and the mic. RIGHT = Registered Complaints */}
         <main className="relative z-10 flex flex-1 flex-col justify-center">
           <div className="mx-auto w-full max-w-[1480px] px-4 pb-3 pt-1.5 sm:px-5 lg:px-6 lg:pb-5 lg:pt-2">
-            <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12 lg:gap-6">
-              {/* LEFT SIDE: Clear Hero Title + External mascot fully visible beside the Conversation Box */}
-              <div className="flex flex-col gap-2.5 lg:col-span-7">
+            {/* On wide screens the right edge stays free, so the temple in the background is visible */}
+            <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12 lg:gap-6 xl:grid-cols-[minmax(0,52fr)_minmax(0,34fr)_minmax(0,11fr)]">
+              {/* LEFT SIDE */}
+              <div className="flex flex-col gap-2.5 lg:col-span-7 xl:col-span-1">
                 <HeroSection t={t} />
 
-                <div className="relative flex min-h-0 flex-1 flex-col lg:pl-[164px] xl:pl-[204px]">
-                  {/* External Assamese Mascot standing prominently to the left of the assistant box */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -bottom-2 z-10 hidden w-[180px] flex-col items-center lg:-left-5 lg:flex xl:w-[220px]"
-                  >
-                    {/* Reactive ambient aura behind mascot */}
-                    <div
-                      className={`absolute bottom-12 left-1/2 h-52 w-52 -translate-x-1/2 rounded-full blur-3xl transition-colors duration-500 ${
-                        voiceState === "listening"
-                          ? "bg-[#7C3AED]/40"
-                          : voiceState === "speaking"
-                            ? "bg-[#2563EB]/45"
-                            : voiceState === "processing"
-                              ? "bg-[#0E2668]/30"
-                              : "bg-[#38BDF8]/42"
-                      }`}
-                    />
-
-                    {/* Compact speech bubble floating cleanly above mascot head, clear of box edge */}
-                    <div className="relative z-20 mb-1.5 ml-2 max-w-[136px] self-start rounded-[16px] rounded-bl-sm border border-white/95 bg-white/94 px-2.5 py-1.5 text-center text-[10.5px] font-semibold italic leading-[1.25] text-[#0E2668] shadow-[0_8px_18px_-8px_rgba(14,38,104,0.2)]">
-                      {voiceState === "listening"
-                        ? t.statusListening
-                        : voiceState === "processing"
-                          ? t.statusProcessing
-                          : voiceState === "speaking"
-                            ? t.statusSpeaking
-                            : t.mascotBubble}
-                      <span className="absolute -bottom-1.5 left-11 h-2.5 w-2.5 rotate-45 border-b border-r border-white/95 bg-white/94" />
-                    </div>
-
-                    <div
-                      className={`relative z-10 w-full ${
-                        voiceState === "speaking" ? "animate-float-speaking" : "animate-float-soft"
-                      }`}
-                    >
-                      <img
-                        src="/assets/aistudio/Friendly_Assamese_Robot_Mascot_f96ec44e.png"
-                        alt="Gargee, the robot assistant, wearing a traditional Assamese Gamosa"
-                        referrerPolicy="no-referrer"
-                        className="h-auto w-full object-contain drop-shadow-[0_18px_28px_rgba(14,38,104,0.26)]"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Full-width Conversation Glass Panel beside the mascot */}
-                  <div className="relative z-20 flex min-h-0 flex-1 flex-col">
-                    <ConversationPanel
-                      messages={messages}
-                      inputValue={inputValue}
-                      onInputChange={setInputValue}
-                      onSendMessage={handleSendMessage}
-                      voiceState={voiceState}
-                      interimTranscript={interimTranscript}
-                      volumeLevel={volumeLevel}
-                      voiceSupported={voiceSupported}
-                      speakingMessageId={speakingMessageId}
-                      sessionEnded={sessionEnded}
-                      onMicClick={handleMicClick}
-                      onEndConversation={handleEndConversation}
-                      onReplayMessage={handleReplayMessage}
-                      onStopSpeaking={handleStopSpeaking}
-                      onTrackComplaint={focusComplaintInList}
-                      t={t}
-                      inputRef={inputRef}
-                    />
-                  </div>
-                </div>
+                <MapStage
+                  messages={messages}
+                  inputValue={inputValue}
+                  onInputChange={setInputValue}
+                  onSendMessage={handleSendMessage}
+                  voiceState={voiceState}
+                  volumeLevel={volumeLevel}
+                  voiceSupported={voiceSupported}
+                  sessionEnded={sessionEnded}
+                  onMicClick={handleMicClick}
+                  onEndConversation={handleEndConversation}
+                  t={t}
+                  inputRef={inputRef}
+                />
               </div>
 
               {/* RIGHT SIDE: Spacious Registered Complaints Panel */}
-              <div ref={rightPanelRef} className="flex flex-col lg:col-span-5">
+              <div ref={rightPanelRef} className="flex flex-col lg:col-span-5 xl:col-span-1">
                 <RegisteredComplaintsPanel
                   complaints={complaints}
                   highlightedId={highlightedComplaintId}

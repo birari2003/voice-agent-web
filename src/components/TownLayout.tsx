@@ -293,7 +293,7 @@ export function TownLayout({
 
         {/* Conversation: free speech bubbles beside the town */}
         <section
-          aria-label="Assam Jan Sahayak Voice Assistant"
+          aria-label="Guwahati Jan Sahayak Voice Assistant"
           className="flex min-h-0 flex-col max-lg:mt-3 max-lg:max-h-[80dvh] lg:row-span-2"
         >
           <div

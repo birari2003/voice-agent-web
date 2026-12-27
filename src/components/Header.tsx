@@ -2,13 +2,12 @@ import { Globe, Palette } from "lucide-react";
 import { motion } from "framer-motion";
 import { LANGUAGE_OPTIONS, TranslationBundle } from "../data/translations";
 import { LanguageCode } from "../types";
-import { getCategoryIconBg, ServiceIcon } from "./ServiceIcon";
 
 interface HeaderProps {
   language: LanguageCode;
   onLanguageChange: (lang: LanguageCode) => void;
-  onSelectPrefill: (question: string) => void;
-  onToggleTheme: () => void;
+  /** Left out when there is only one theme, which hides the button */
+  onToggleTheme?: () => void;
   t: TranslationBundle;
 }
 
@@ -62,42 +61,27 @@ export function BrandLogoMark() {
 export function Header({
   language,
   onLanguageChange,
-  onSelectPrefill,
   onToggleTheme,
   t,
 }: HeaderProps) {
-  const shortcuts = [
-    { id: "garbage", label: t.serviceGarbageShort, prefill: t.prefillGarbage },
-    { id: "electricity", label: t.serviceElectricityShort, prefill: t.prefillElectricity },
-    { id: "road", label: t.serviceRoadShort, prefill: t.prefillRoad },
-    { id: "water", label: t.serviceWaterShort, prefill: t.prefillWater },
-    { id: "schemes", label: t.serviceSchemesShort, prefill: t.prefillSchemes },
-    { id: "more", label: t.serviceMoreShort, prefill: t.prefillMore },
-  ];
+  const [city, ...brandRest] = t.brandName.split(" ");
 
   return (
     <header className="relative z-40 w-full">
       <div className="mx-auto flex max-w-[1440px] flex-col gap-2.5 px-4 py-3 sm:px-6 lg:px-8 xl:flex-row xl:items-center xl:justify-between xl:gap-4 xl:py-3.5">
         {/* Top Row on mobile/tablet: Brand + Language Bar */}
-        <div className="flex items-center justify-between gap-3 xl:contents">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 xl:contents">
           {/* Left: Brand Lockup */}
           <div className="flex shrink-0 items-center gap-2.5 xl:order-1">
             <BrandLogoMark />
             <span className="leading-[1.06]">
-              {language === "en" ? (
-                <>
-                  <span className="block whitespace-nowrap text-[17px] font-extrabold tracking-tight text-[#0E2668] sm:text-[19px]">
-                    Assam
-                  </span>
-                  <span className="block whitespace-nowrap text-[15px] font-extrabold tracking-tight text-[#0E2668] sm:text-[17px]">
-                    Jan Sahayak
-                  </span>
-                </>
-              ) : (
-                <span className="block whitespace-nowrap text-base font-extrabold tracking-tight text-[#0E2668] sm:text-lg">
-                  {t.brandName}
-                </span>
-              )}
+              {/* City on the first line, so the language buttons still fit on phones */}
+              <span className="block whitespace-nowrap text-[17px] font-extrabold tracking-tight text-[#0E2668] sm:text-[19px]">
+                {city}
+              </span>
+              <span className="block whitespace-nowrap text-[15px] font-extrabold tracking-tight text-[#0E2668] sm:text-[17px]">
+                {brandRest.join(" ")}
+              </span>
             </span>
           </div>
 
@@ -116,7 +100,7 @@ export function Header({
                     type="button"
                     onClick={() => onLanguageChange(opt.code)}
                     aria-pressed={active}
-                    className={`relative shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-bold transition-colors sm:px-4 sm:text-[13px] ${
+                    className={`relative shrink-0 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-bold transition-colors sm:px-4 sm:text-[13px] ${
                       active
                         ? "text-[#155EEF]"
                         : "text-[#0E2668]/80 hover:text-[#155EEF]"
@@ -135,42 +119,19 @@ export function Header({
               })}
             </nav>
 
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label="Switch theme and layout"
-              title="Switch to Heritage Editorial theme & layout"
-              className="glass-nav inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-2 text-xs font-bold text-[#0E2668] transition hover:bg-white/90 hover:text-[#155EEF]"
-            >
-              <Palette className="h-4 w-4 text-[#155EEF]" aria-hidden="true" />
-              <span className="hidden sm:inline">Theme</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Center: Minimized Horizontal Quick-Ask Strip right beside the Assam Jan Sahayak logo */}
-        <div
-          aria-label="Quick Service Shortcuts"
-          className="glass-card-soft flex items-center gap-1.5 overflow-x-auto rounded-full px-2.5 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden xl:order-2 xl:mx-2 xl:min-w-0"
-        >
-          <span className="hidden shrink-0 whitespace-nowrap pl-1.5 pr-1 text-[11.5px] font-bold text-[#0E2668]/60 sm:inline">
-            {t.quickHeadingShort}
-          </span>
-          {shortcuts.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectPrefill(item.prefill)}
-              className="group flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/85 bg-white/75 py-1 pl-1 pr-3 text-xs font-bold text-[#0E2668] shadow-[0_2px_6px_rgba(14,38,104,0.06)] transition-all duration-150 hover:-translate-y-0.5 hover:border-[#65B8FF] hover:bg-white hover:text-[#155EEF] hover:shadow-md hover:shadow-[#155EEF]/10 active:translate-y-0"
-            >
-              <span
-                className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-transform duration-150 group-hover:scale-105 ${getCategoryIconBg(item.id)}`}
+            {onToggleTheme && (
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label="Switch theme and layout"
+                title="Switch to Heritage Editorial theme & layout"
+                className="glass-nav inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-2 text-xs font-bold text-[#0E2668] transition hover:bg-white/90 hover:text-[#155EEF]"
               >
-                <ServiceIcon category={item.id} sizeClass="h-4 w-4" />
-              </span>
-              <span>{item.label}</span>
-            </button>
-          ))}
+                <Palette className="h-4 w-4 text-[#155EEF]" aria-hidden="true" />
+                <span className="hidden sm:inline">Theme</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </header>

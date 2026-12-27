@@ -1,4 +1,4 @@
-export type LanguageCode = "en" | "as" | "hi";
+export type LanguageCode = "en" | "as" | "bn" | "hi";
 
 export type ThemeMode = "sky" | "heritage" | "town";
 
@@ -78,12 +78,17 @@ export interface ChatMessageItem {
   trackingQueryId?: string;
   isError?: boolean;
   retryPrompt?: string;
+  /** Tells the voice apart for Assamese and Bengali */
+  language?: LanguageCode;
   suggestedFollowUps?: string[];
 }
 
 export interface AssistantApiResponse {
   reply: string;
   intent: AssistantIntent;
+  language?: LanguageCode;
+  /** The citizen needs nothing more */
+  conversationDone: boolean;
   needsOfficialVerification: boolean;
   trackingQueryId: string;
   complaintDraft: ComplaintDraft;
