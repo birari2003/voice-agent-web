@@ -87,6 +87,8 @@ export interface AssistantApiResponse {
   reply: string;
   intent: AssistantIntent;
   language?: LanguageCode;
+  /** The citizen asked Gargee to speak this language */
+  languageRequested: boolean;
   /** The citizen needs nothing more */
   conversationDone: boolean;
   needsOfficialVerification: boolean;

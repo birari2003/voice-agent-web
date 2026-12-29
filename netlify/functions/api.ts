@@ -3,8 +3,6 @@ import { app } from "../../server/app.ts";
 
 /** Runs the Express API on Netlify. netlify.toml sends /api/* here. */
 export const handler = serverless(app, {
-  // /.netlify/functions/api/tts and /api/tts both reach the /api/tts route
+  // /.netlify/functions/api/health and /api/health both reach the /api/health route
   basePath: "/.netlify/functions",
-  // Speech is binary, so it must be base64-encoded on its way out
-  binary: ["audio/*"],
 });

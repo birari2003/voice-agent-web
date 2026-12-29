@@ -6,6 +6,13 @@
   directory = "netlify/functions"
   node_bundler = "esbuild"
 
+# Speech is streamed, so it has its own function. Must stay above /api/*
+[[redirects]]
+  from = "/api/tts"
+  to = "/.netlify/functions/tts"
+  status = 200
+  force = true
+
 # The API (server/app.ts) runs as a Netlify Function
 [[redirects]]
   from = "/api/*"

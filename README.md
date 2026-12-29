@@ -15,6 +15,13 @@ View your app in AI Studio: https://ai.studio/apps/e1ce321a-0dd1-4751-ba07-7c1ff
 
 1. Install dependencies:
    `npm install`
-2. Copy `.env.example` to `.env` and fill in `GROQ_API_KEY` and `ELEVENLABS_API_KEY`
+2. Copy `.env.example` to `.env` and fill in `GROQ_API_KEY` and `GEMINI_API_KEY`
 3. Run the app:
    `npm run dev`
+
+## Switch the voice between Gemini and ElevenLabs
+
+In `src/App.tsx`, `server/app.ts` and `server/speech.ts`, comment out every line
+marked `// GEMINI` and uncomment every line marked `// ELEVENLABS` (or the other
+way round). Then set `ELEVENLABS_API_KEY` or `GEMINI_API_KEY` in `.env` and in
+Netlify, and restart or redeploy.

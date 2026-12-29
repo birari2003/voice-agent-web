@@ -29,7 +29,8 @@ import {
   startVoiceRecognition,
   stopAssistantSpeech,
   unlockAudio,
-} from "./services/voiceService";
+// } from "./services/voiceService"; // ELEVENLABS
+} from "./services/geminiVoiceService"; // GEMINI
 import {
   ChatMessageItem,
   ComplaintDraft,
@@ -130,6 +131,8 @@ export default function App() {
   const endConversationRef = useRef<() => void>(() => {});
   /** Gargee introduces herself once per conversation */
   const greetedRef = useRef(false);
+  /** What Gargee is speaking in this conversation, and whether the citizen asked for it */
+  const spokenRef = useRef<{ language?: LanguageCode; onRequest: boolean }>({ onRequest: false });
   /** When the citizen first spoke or typed about the current complaint */
   const callStartRef = useRef<number | null>(null);
   const voiceSupported = isVoiceInputSupported();
@@ -255,6 +258,8 @@ export default function App() {
         const result = await sendAssistantMessage({
           message: text,
           language,
+          spoken: spokenRef.current.language,
+          spokenOnRequest: spokenRef.current.onRequest,
           history,
           pendingComplaint,
           complaints,
@@ -262,6 +267,11 @@ export default function App() {
         });
 
         if (controller.signal.aborted) return;
+
+        spokenRef.current = {
+          language: result.language ?? spokenRef.current.language,
+          onRequest: result.languageRequested || spokenRef.current.onRequest,
+        };
 
         let complaintCard: ComplaintRecord | undefined;
         const draft = result.complaintDraft;
@@ -449,6 +459,7 @@ export default function App() {
     setVoiceState("idle");
     setSessionEnded(true);
     greetedRef.current = false;
+    spokenRef.current = { onRequest: false };
     callStartRef.current = null;
     resetRecording();
     setPendingComplaint(null);
@@ -472,6 +483,11 @@ export default function App() {
       stopAllAudio();
       abortRef.current?.abort();
       setLanguage(nextLang);
+      // In the middle of a conversation Gargee changes too
+      spokenRef.current = {
+        language: spokenRef.current.language && nextLang,
+        onRequest: false,
+      };
       setVoiceState("idle");
       setMessages((prev) => {
         const onlyStarter = prev.every((m) => m.id.startsWith("starter_"));

@@ -1,11 +1,10 @@
 import express from "express";
-import {
-  createRealtimeSttSession,
-  hasElevenLabsKey,
-  synthesizeSpeech,
-} from "./elevenlabs.ts";
+import { pipeline, Readable } from "node:stream";
+// import { createRealtimeSttSession, hasElevenLabsKey } from "./elevenlabs.ts"; // ELEVENLABS
+import { createLiveSttSession, hasGeminiKey } from "./gemini.ts"; // GEMINI
 import { ServiceError } from "./errors.ts";
 import { askGroq, type Draft, hasGroqKey, isLanguage } from "./groq.ts";
+import { handleSpeech, MAX_MESSAGE_LENGTH } from "./speech.ts";
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -14,8 +13,6 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
 /** The API routes, shared by the local server and the Netlify Function. */
 export const app = express();
 app.use(express.json({ limit: "1mb" }));
-
-const MAX_MESSAGE_LENGTH = 2000;
 
 const text = (value: unknown, max: number): string =>
   typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -37,7 +34,8 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     hasGroqKey: hasGroqKey(),
-    hasElevenLabsKey: hasElevenLabsKey(),
+    // hasElevenLabsKey: hasElevenLabsKey(), // ELEVENLABS
+    hasGeminiKey: hasGeminiKey(), // GEMINI
     defaultLanguage: isLanguage(defaultLanguage) ? defaultLanguage : "en",
   });
 });
@@ -45,7 +43,8 @@ app.get("/api/health", (_req, res) => {
 // Ears: temporary token for live speech-to-text
 app.post("/api/stt-token", async (_req, res) => {
   try {
-    res.json(await createRealtimeSttSession());
+    // res.json(await createRealtimeSttSession()); // ELEVENLABS
+    res.json(await createLiveSttSession()); // GEMINI
   } catch (err) {
     sendError(res, err);
   }
@@ -53,16 +52,11 @@ app.post("/api/stt-token", async (_req, res) => {
 
 // Voice: text to spoken audio
 app.post("/api/tts", async (req, res) => {
-  const speech = text(req.body?.text, MAX_MESSAGE_LENGTH);
-  if (!speech) {
-    res.status(400).json({ error: "There is no text to speak.", code: "EMPTY_MESSAGE" });
-    return;
-  }
-  try {
-    res.type("audio/mpeg").send(await synthesizeSpeech(speech, isLanguage(req.body?.language) ? req.body.language : undefined));
-  } catch (err) {
-    sendError(res, err);
-  }
+  const response = await handleSpeech(req.body);
+  res.status(response.status).type(response.headers.get("content-type")!);
+  const audio = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
+  // Closing the page or interrupting Gargee also stops the generation
+  pipeline(audio, res, () => {});
 });
 
 // Brain: understands the citizen and decides what to say
@@ -89,7 +83,7 @@ app.post("/api/assistant", async (req, res) => {
       content: text(entry.text, 800),
     }))
     .filter((entry) => entry.content)
-    .slice(-12);
+    .slice(-40);
 
   const draft = isObjectRecord(body.pendingComplaint) ? body.pendingComplaint : null;
   const pendingComplaint: Draft | null = draft && {
@@ -120,6 +114,8 @@ app.post("/api/assistant", async (req, res) => {
       await askGroq({
         message,
         language: isLanguage(body.language) ? body.language : "en",
+        spoken: isLanguage(body.spoken) ? body.spoken : undefined,
+        spokenOnRequest: body.spokenOnRequest === true,
         history,
         pendingComplaint,
         complaints,

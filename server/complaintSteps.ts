@@ -16,11 +16,11 @@ const ASK_PROBLEM: Texts = {
   bn: "সমস্যাটা কী?",
   hi: "समस्या क्या है?",
 };
-const ASK_DETAILS: Record<Language, (what: string[]) => string> = {
-  en: (what) => `Please tell me your ${joined(what, "and")}.`,
-  as: (what) => `আপোনাৰ ${joined(what, "আৰু")} কওক।`,
-  bn: (what) => `আপনার ${joined(what, "ও")} বলুন।`,
-  hi: (what) => `अपना ${joined(what, "और")} बताइए।`,
+const ASK_DETAIL: Record<Language, (what: string) => string> = {
+  en: (what) => `Please tell me your ${what}.`,
+  as: (what) => `আপোনাৰ ${what} কওক।`,
+  bn: (what) => `আপনার ${what} বলুন।`,
+  hi: (what) => `अपना ${what} बताइए।`,
 };
 const DETAIL_NAMES: Record<"name" | "address" | "pincode", Texts> = {
   name: { en: "name", as: "নাম", bn: "নাম", hi: "नाम" },
@@ -125,10 +125,6 @@ const COMPLAINT_NUMBER: Texts = {
   hi: "शिकायत नंबर",
 };
 
-function joined(items: string[], and: string): string {
-  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${and} ${items.at(-1)}`;
-}
-
 /** Sounds and words that are not a place, a name or an address, even together. */
 const FILLER_WORDS = new Set(
   ("uh um umm hmm ah er my our the in area locality place here home house name address " +
@@ -217,6 +213,14 @@ const sayGoodbye = (lang: Language) => answer(lang, GOODBYE[lang], "general_info
 const isComplete = (d: Draft | null) =>
   Boolean(d?.category && d.locality && d.citizenName);
 
+/** The detail Gargee's last question asked for. */
+export const askedDetail = (req: AssistantRequest) =>
+  (Object.keys(DETAIL_NAMES) as Array<keyof typeof DETAIL_NAMES>).find((detail) =>
+    (Object.keys(ASK_PROBLEM) as Language[]).some((lang) =>
+      lastReply(req).endsWith(ASK_DETAIL[lang](DETAIL_NAMES[detail][lang])),
+    ),
+  );
+
 const wasAskedFor = (detail: keyof typeof DETAIL_NAMES, req: AssistantRequest) =>
   req.history.some(
     (h) =>
@@ -234,13 +238,14 @@ function isAddressEnough(address: string, req: AssistantRequest): boolean {
 function continueComplaint(draft: Draft, req: AssistantRequest, lang: Language): AssistantReply {
   if (!draft.category) return answer(lang, ASK_PROBLEM[lang], "civic_complaint", draft);
 
+  // One short question at a time; the citizen may still say everything at once
   const missing = [
     !draft.citizenName && DETAIL_NAMES.name[lang],
     !isAddressEnough(draft.locality, req) && DETAIL_NAMES.address[lang],
     // Asked once only: a complaint is accepted without it
     !draft.pincode && !wasAskedFor("pincode", req) && DETAIL_NAMES.pincode[lang],
-  ].filter((words): words is string => Boolean(words));
-  if (missing.length) return answer(lang, ASK_DETAILS[lang](missing), "civic_complaint", draft);
+  ].find(Boolean);
+  if (missing) return answer(lang, ASK_DETAIL[lang](missing), "civic_complaint", draft);
 
   const details = [draft.citizenName, draft.locality, draft.pincode.split("").join(" ")]
     .filter(Boolean)
@@ -303,6 +308,34 @@ const FINISHED_EXTRA = wordSet(
 const WANTS_MORE = wordSet("yes yeah yep हाँ हां हा হয় অঁ হ্যাঁ হ্যা");
 const HELLO = wordSet("hello hi hey namaste namaskar good morning afternoon evening नमस्ते नमस्कार हेलो हैलो নমস্কাৰ হেল্লো হেল্ল নমস্কার হ্যালো gargee गार्गी গাৰ্গী গার্গী");
 
+const SURE: Texts = { en: "Sure!", as: "নিশ্চয়!", bn: "নিশ্চয়ই!", hi: "ज़रूर!" };
+/** The message also has something for the complaint, so the AI must read it. */
+const HAS_DETAILS =
+  /\p{N}|\b(garbage|waste|trash|electric\w*|power|light|water|road|pothole|drain\w*|street\w*|name|address|status|near|house)\b|कचरा|कूड़ा|बिजली|पानी|सड़क|नाली|नाम|घर|पास|আৱৰ্জনা|আবর্জনা|বিদ্যুৎ|কাৰেণ্ট|কারেন্ট|পানী|পানি|জল|ৰাস্তা|রাস্তা|নলা|নালা|নাম|ঘৰ|ঘর|বাড়ি/iu;
+
+/** "Can you talk in Assamese?": agrees and asks the current question again, in that language. */
+export function answerLanguageRequest(
+  req: AssistantRequest,
+  lang: Language,
+): AssistantReply | undefined {
+  if (HAS_DETAILS.test(req.message.normalize("NFC"))) return undefined;
+  const known = req.pendingComplaint;
+  if (known) {
+    // Without her last question, or she would count its details as already asked for
+    const last = req.history.findLastIndex((h) => h.role === "assistant");
+    const next = continueComplaint(known, { ...req, history: req.history.filter((_, i) => i !== last) }, lang);
+    return { ...next, reply: `${SURE[lang]} ${next.reply}` };
+  }
+  const question = askedForMoreIn(req) ? ANYTHING_ELSE[lang] : ASK_PROBLEM[lang];
+  return answer(lang, `${SURE[lang]} ${question}`, "general_info", null);
+}
+
+/** Assamese, Bengali and Hindi digits as 0-9. */
+export const plainDigits = (text: string) =>
+  text
+    .replace(/[\u09E6-\u09EF]/g, (d) => String(d.charCodeAt(0) - 0x09e6))
+    .replace(/[\u0966-\u096F]/g, (d) => String(d.charCodeAt(0) - 0x0966));
+
 /** Answers simple messages without calling Groq at all. */
 export function answerWithoutAi(req: AssistantRequest, lang: Language): AssistantReply | undefined {
   const words =
@@ -338,6 +371,10 @@ export function answerWithoutAi(req: AssistantRequest, lang: Language): Assistan
     }
   }
   if (ASKS_TIME.test(req.message.normalize("NFC"))) return tellTime(req, lang);
+  if (known && askedDetail(req) === "pincode") {
+    const pincode = plainDigits(req.message).replace(/[\s,.।-]/g, "");
+    if (/^\d{6}$/.test(pincode)) return continueComplaint({ ...known, pincode }, req, lang);
+  }
   if (known) return undefined;
 
   if (words.every((w) => HELLO.has(w))) return answer(lang, GREETING[lang], "greeting", null);
@@ -367,9 +404,39 @@ function withoutFalseAlarm(heard: Understood, req: AssistantRequest): Understood
   };
 }
 
+/** "Near my house" says nothing about where that is. */
+const VAGUE_PLACE = new RegExp(
+  [
+    "((near|outside|behind|in front of|at|in|around|next to) )?(my|our) (house|home|place|area|street|road)",
+    "(मेरे|हमारे|अपने) (घर|इलाके|मोहल्ले|गली)( (के|में))?( (पास|सामने|बाहर|पीछे))?",
+    "(মোৰ|আমাৰ) ঘৰ(ৰ|ত)?( (ওচৰত|আগত|সন্মুখত|পিছফালে))?",
+    "(আমার|আমাদের) (বাড়ি|বাড়ির|ঘরের|বাসার)( (কাছে|সামনে|পাশে|পিছনে))?",
+  ]
+    .map((place) => `^${place.normalize("NFC")}$`)
+    .join("|"),
+  "iu",
+);
+
+/** "I don't know", "why?" and the like: not a name or an address. */
+const NOT_A_DETAIL =
+  /\?|\b(no|not|dont|don't|why|what|how|know|later|skip|sorry|repeat|hello)\b|नहीं|नही|क्यों|क्या|कैसे|बाद में|मत|নাই|নাজান|নহয়|কিয়|কি |পিছত|না(?=$|\s)|নেই|কেন|কী|পরে/iu;
+
+/** A short answer such as only a name is sometimes not recognised as the answer. */
+function withPlainAnswer(heard: Understood, req: AssistantRequest): Understood {
+  const asked = askedDetail(req);
+  if (heard.intent !== "other" || !req.pendingComplaint || !asked) return heard;
+  if (heard.name || heard.address || heard.pincode) return { ...heard, intent: "complaint" };
+  const said = req.message.normalize("NFC").replace(/[\s.।,]+$/, "");
+  const words = said.split(/\s+/).length;
+  if (NOT_A_DETAIL.test(said)) return heard;
+  if (asked === "name" && words <= 3) return { ...heard, intent: "complaint", name: said };
+  if (asked === "address" && words <= 12) return { ...heard, intent: "complaint", address: said };
+  return heard;
+}
+
 /** Turns what Groq understood into Gargee's reply. */
 export function answerFrom(understood: Understood, req: AssistantRequest): AssistantReply {
-  const heard = withoutFalseAlarm(understood, req);
+  const heard = withPlainAnswer(withoutFalseAlarm(understood, req), req);
   const { lang } = heard;
   const known = req.pendingComplaint;
 
@@ -389,7 +456,7 @@ export function answerFrom(understood: Understood, req: AssistantRequest): Assis
     }
     case "complaint": {
       let address = cleanDetail(heard.address);
-      if (isFromOldComplaint(address, req)) address = "";
+      if (isFromOldComplaint(address, req) || VAGUE_PLACE.test(address.normalize("NFC"))) address = "";
       const found: Partial<Draft> = {
         category: heard.category,
         summary: heard.problem.trim(),

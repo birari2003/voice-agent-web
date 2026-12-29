@@ -9,6 +9,9 @@ export interface AssistantHistoryItem {
 export interface SendMessageParams {
   message: string;
   language: LanguageCode;
+  /** What Gargee is speaking now, and whether the citizen asked for it */
+  spoken?: LanguageCode;
+  spokenOnRequest: boolean;
   history: AssistantHistoryItem[];
   pendingComplaint?: Partial<ComplaintDraft> | null;
   complaints: ComplaintRecord[];
@@ -36,6 +39,8 @@ export async function sendAssistantMessage(params: SendMessageParams): Promise<A
       body: JSON.stringify({
         message: params.message,
         language: params.language,
+        spoken: params.spoken,
+        spokenOnRequest: params.spokenOnRequest,
         history: params.history.slice(-12),
         pendingComplaint: params.pendingComplaint || null,
         complaints: params.complaints
@@ -89,6 +94,7 @@ export async function sendAssistantMessage(params: SendMessageParams): Promise<A
     reply: typeof data.reply === "string" ? data.reply : "",
     intent: (typeof data.intent === "string" ? data.intent : "general_info") as AssistantApiResponse["intent"],
     language: LANGUAGE_OPTIONS.find((opt) => opt.code === data.language)?.code,
+    languageRequested: Boolean(data.languageRequested),
     conversationDone: Boolean(data.conversationDone),
     needsOfficialVerification: Boolean(data.needsOfficialVerification),
     trackingQueryId: typeof data.trackingQueryId === "string" ? data.trackingQueryId : "",
