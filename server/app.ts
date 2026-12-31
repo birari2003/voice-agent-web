@@ -102,6 +102,13 @@ app.post("/api/assistant", async (req, res) => {
     pincode: text(draft.pincode, 6),
   };
 
+  const caller = isObjectRecord(body.citizen) ? body.citizen : null;
+  const citizen = caller && {
+    citizenName: text(caller.citizenName, 100),
+    locality: text(caller.locality, 200),
+    pincode: text(caller.pincode, 6),
+  };
+
   const complaints = (Array.isArray(body.complaints) ? body.complaints : [])
     .filter(isObjectRecord)
     .slice(0, 15)
@@ -113,6 +120,8 @@ app.post("/api/assistant", async (req, res) => {
       summary: text(item.summary, 200),
       status: text(item.status, 40),
       registeredOn: text(item.createdAt, 40),
+      citizenName: text(item.citizenName, 100),
+      pincode: text(item.pincode, 6),
     }));
 
   try {
@@ -120,8 +129,11 @@ app.post("/api/assistant", async (req, res) => {
       await askGroq({
         message,
         language: isLanguage(body.language) ? body.language : "en",
+        spoken: isLanguage(body.spoken) ? body.spoken : undefined,
+        spokenOnRequest: body.spokenOnRequest === true,
         history,
         pendingComplaint,
+        citizen,
         complaints,
       }),
     );

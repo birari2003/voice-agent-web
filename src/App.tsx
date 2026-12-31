@@ -32,6 +32,7 @@ import {
 } from "./services/voiceService";
 import {
   ChatMessageItem,
+  Citizen,
   ComplaintDraft,
   ComplaintRecord,
   LanguageCode,
@@ -69,6 +70,8 @@ type PendingComplaint = DraftFields & { originalWords: string };
 /** Newly heard details win; anything not repeated is kept. */
 function mergeDraft(known: DraftFields | null, heard: DraftFields): DraftFields {
   const merged = { ...heard };
+  // With a category it is the whole complaint: what is empty there was removed on purpose
+  if (heard.category) return merged;
   for (const field of DRAFT_FIELDS) merged[field] = heard[field] || known?.[field] || "";
   return merged;
 }
@@ -130,6 +133,10 @@ export default function App() {
   const endConversationRef = useRef<() => void>(() => {});
   /** Gargee introduces herself once per conversation */
   const greetedRef = useRef(false);
+  /** What Gargee is speaking in this conversation, and whether the citizen asked for it */
+  const spokenRef = useRef<{ language?: LanguageCode; onRequest: boolean }>({ onRequest: false });
+  /** Who is calling, from a complaint they registered or asked about; forgotten when the conversation ends */
+  const citizenRef = useRef<Citizen | null>(null);
   /** When the citizen first spoke or typed about the current complaint */
   const callStartRef = useRef<number | null>(null);
   const voiceSupported = isVoiceInputSupported();
@@ -241,7 +248,7 @@ export default function App() {
         viaVoice,
       };
 
-      // A registered complaint is finished: the next one must not reuse its name or address.
+      // A registered complaint is finished. The name and address are kept in citizenRef.
       // Only Gargee's "registered, anything else?" stays, so that "no" can be understood.
       const history = messages
         .slice(Math.max(0, messages.findLastIndex((m) => m.complaintCard)))
@@ -255,13 +262,24 @@ export default function App() {
         const result = await sendAssistantMessage({
           message: text,
           language,
+          spoken: spokenRef.current.language,
+          spokenOnRequest: spokenRef.current.onRequest,
           history,
           pendingComplaint,
+          citizen: citizenRef.current,
           complaints,
           signal: controller.signal,
         });
 
         if (controller.signal.aborted) return;
+
+        spokenRef.current = {
+          language: result.language ?? spokenRef.current.language,
+          onRequest: result.languageRequested || spokenRef.current.onRequest,
+        };
+
+        // They asked about an earlier complaint: from now on that is who is calling
+        if (result.citizen) citizenRef.current = result.citizen;
 
         let complaintCard: ComplaintRecord | undefined;
         const draft = result.complaintDraft;
@@ -286,6 +304,11 @@ export default function App() {
               ].map((m) => ({ role: m.role, text: m.text })),
             },
           );
+          citizenRef.current = {
+            citizenName: merged.citizenName,
+            locality: merged.locality,
+            pincode: merged.pincode,
+          };
           callStartRef.current = null;
           setComplaints(loadDemoComplaints());
           setHighlightedComplaintId(complaintCard.id);
@@ -301,6 +324,9 @@ export default function App() {
         } else if (result.intent !== "civic_complaint") {
           setPendingComplaint(null);
         }
+
+        // The next one to speak may be someone else, even if the goodbye could not be played
+        if (result.conversationDone) citizenRef.current = null;
 
         const assistantMsg: ChatMessageItem = {
           id: makeMessageId("a"),
@@ -449,6 +475,8 @@ export default function App() {
     setVoiceState("idle");
     setSessionEnded(true);
     greetedRef.current = false;
+    spokenRef.current = { onRequest: false };
+    citizenRef.current = null;
     callStartRef.current = null;
     resetRecording();
     setPendingComplaint(null);
@@ -472,6 +500,11 @@ export default function App() {
       stopAllAudio();
       abortRef.current?.abort();
       setLanguage(nextLang);
+      // In the middle of a conversation Gargee changes too
+      spokenRef.current = {
+        language: spokenRef.current.language && nextLang,
+        onRequest: false,
+      };
       setVoiceState("idle");
       setMessages((prev) => {
         const onlyStarter = prev.every((m) => m.id.startsWith("starter_"));

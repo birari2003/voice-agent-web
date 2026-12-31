@@ -1,5 +1,5 @@
 import { LANGUAGE_OPTIONS } from "../data/translations";
-import { AssistantApiResponse, ComplaintDraft, ComplaintRecord, LanguageCode } from "../types";
+import { AssistantApiResponse, Citizen, ComplaintDraft, ComplaintRecord, LanguageCode } from "../types";
 
 export interface AssistantHistoryItem {
   role: "user" | "assistant";
@@ -9,8 +9,13 @@ export interface AssistantHistoryItem {
 export interface SendMessageParams {
   message: string;
   language: LanguageCode;
+  /** What Gargee is speaking now, and whether the citizen asked for it */
+  spoken?: LanguageCode;
+  spokenOnRequest: boolean;
   history: AssistantHistoryItem[];
   pendingComplaint?: Partial<ComplaintDraft> | null;
+  /** Known from an earlier complaint, so not asked again */
+  citizen: Citizen | null;
   complaints: ComplaintRecord[];
   signal?: AbortSignal;
 }
@@ -36,11 +41,14 @@ export async function sendAssistantMessage(params: SendMessageParams): Promise<A
       body: JSON.stringify({
         message: params.message,
         language: params.language,
+        spoken: params.spoken,
+        spokenOnRequest: params.spokenOnRequest,
         history: params.history.slice(-12),
         pendingComplaint: params.pendingComplaint || null,
+        citizen: params.citizen,
         complaints: params.complaints
           .slice(0, 15)
-          .map(({ id, category, location, district, summary, status, createdAt }) => ({
+          .map(({ id, category, location, district, summary, status, createdAt, details }) => ({
             id,
             category,
             location,
@@ -48,6 +56,8 @@ export async function sendAssistantMessage(params: SendMessageParams): Promise<A
             summary,
             status,
             createdAt,
+            citizenName: details?.citizenName,
+            pincode: details?.pincode,
           })),
       }),
       signal: params.signal,
@@ -83,15 +93,22 @@ export async function sendAssistantMessage(params: SendMessageParams): Promise<A
     throw new AssistantServiceError(errMsg, response.status, code);
   }
 
+  const citizen = data.citizen as Partial<Citizen> | undefined;
   const rawDraft = (data.complaintDraft || {}) as Record<string, unknown>;
 
   return {
     reply: typeof data.reply === "string" ? data.reply : "",
     intent: (typeof data.intent === "string" ? data.intent : "general_info") as AssistantApiResponse["intent"],
     language: LANGUAGE_OPTIONS.find((opt) => opt.code === data.language)?.code,
+    languageRequested: Boolean(data.languageRequested),
     conversationDone: Boolean(data.conversationDone),
     needsOfficialVerification: Boolean(data.needsOfficialVerification),
     trackingQueryId: typeof data.trackingQueryId === "string" ? data.trackingQueryId : "",
+    citizen: citizen && {
+      citizenName: citizen.citizenName ?? "",
+      locality: citizen.locality ?? "",
+      pincode: citizen.pincode ?? "",
+    },
     complaintDraft: {
       category: typeof rawDraft.category === "string" ? rawDraft.category : "",
       locality: typeof rawDraft.locality === "string" ? rawDraft.locality : "",

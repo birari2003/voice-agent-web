@@ -1,4 +1,4 @@
-import type { AssistantReply, AssistantRequest, Draft, Language } from "./groq.ts";
+import type { AssistantReply, AssistantRequest, Citizen, Draft, Language } from "./groq.ts";
 
 /**
  * Everything Gargee can say without the AI. Groq only works out what the citizen means;
@@ -227,6 +227,7 @@ const wasAskedFor = (detail: keyof typeof DETAIL_NAMES, req: AssistantRequest) =
 /** "Beltola" alone is only an area; it is accepted once the full address has been asked for. */
 function isAddressEnough(address: string, req: AssistantRequest): boolean {
   if (!address) return false;
+  if (address === req.citizen?.locality) return true;
   return wasAskedFor("address", req) || /\p{N}/u.test(address) || address.split(/\s+/).length >= 3;
 }
 
@@ -238,7 +239,10 @@ function continueComplaint(draft: Draft, req: AssistantRequest, lang: Language):
     !draft.citizenName && DETAIL_NAMES.name[lang],
     !isAddressEnough(draft.locality, req) && DETAIL_NAMES.address[lang],
     // Asked once only: a complaint is accepted without it
-    !draft.pincode && !wasAskedFor("pincode", req) && DETAIL_NAMES.pincode[lang],
+    !draft.pincode &&
+      !wasAskedFor("pincode", req) &&
+      draft.locality !== req.citizen?.locality &&
+      DETAIL_NAMES.pincode[lang],
   ].filter((words): words is string => Boolean(words));
   if (missing.length) return answer(lang, ASK_DETAILS[lang](missing), "civic_complaint", draft);
 
@@ -252,7 +256,10 @@ function continueComplaint(draft: Draft, req: AssistantRequest, lang: Language):
 /** Adds the exact address to an area given earlier; a correction replaces the old address. */
 function mergeAddress(heard: string, req: AssistantRequest): string {
   const before = req.pendingComplaint?.locality ?? "";
-  const correcting = askedToConfirmIn(req) || Object.values(ASK_CORRECTION).includes(lastReply(req));
+  const correcting =
+    before === req.citizen?.locality ||
+    askedToConfirmIn(req) ||
+    Object.values(ASK_CORRECTION).includes(lastReply(req));
   if (!heard || !before || correcting || heard.includes(before)) return heard || before;
   return before.includes(heard) ? before : `${heard}, ${before}`;
 }
@@ -263,13 +270,83 @@ function tellStatus(item: Record<string, string>, req: AssistantRequest, lang: L
   const problem = (PROBLEM_NAMES[item.category] ?? OTHER_PROBLEM)[lang];
   const status = SPOKEN_STATUS[item.status]?.[lang] ?? item.status;
   const stop = lang === "en" ? "." : "।";
-  return answer(
-    lang,
-    `${COMPLAINT_NUMBER[lang]} ${number}, ${problem}, ${status}${stop}`,
-    "track_complaint",
-    req.pendingComplaint,
-    { trackingId: item.id },
+  const citizen = citizenOf(item);
+  const name = citizen ? `${citizen.citizenName}, ` : "";
+  const told = `${name}${COMPLAINT_NUMBER[lang]} ${number}, ${problem}, ${status}${stop}`;
+  const extra = { trackingId: item.id };
+  if (!req.pendingComplaint?.category) {
+    return { ...answer(lang, told, "track_complaint", req.pendingComplaint, extra), citizen };
+  }
+  // In the middle of a new complaint: go on with it, now knowing who is calling
+  const caller = citizen ?? req.citizen;
+  const next = askAgain(withCitizen(req.pendingComplaint, caller), { ...req, citizen: caller }, lang);
+  return { ...next, reply: `${told} ${next.reply}`, trackingQueryId: item.id, citizen };
+}
+
+/** The open question of the complaint once more, after the citizen asked something else. */
+function askAgain(draft: Draft, req: AssistantRequest, lang: Language): AssistantReply {
+  // Without her last question, or she would count its details as already asked for
+  const last = req.history.findLastIndex((h) => h.role === "assistant");
+  return continueComplaint(draft, { ...req, history: req.history.filter((_, i) => i !== last) }, lang);
+}
+
+/** Who registered a complaint. Sample complaints do not tell. */
+function citizenOf(item: Record<string, string>): Citizen | undefined {
+  if (!item.citizenName || !item.location) return undefined;
+  return { citizenName: item.citizenName, locality: item.location, pincode: item.pincode };
+}
+
+/** Fills in what the citizen has not said for this complaint. */
+function withCitizen(draft: Draft | null, citizen?: Citizen | null): Draft {
+  const known = draft ?? EMPTY_DRAFT;
+  if (!citizen) return known;
+  const locality = known.locality || citizen.locality;
+  // A pincode belongs to its address
+  const pincode = known.pincode || (locality === citizen.locality ? citizen.pincode : "");
+  return { ...known, citizenName: known.citizenName || citizen.citizenName, locality, pincode };
+}
+
+/** "4 4 1 7" and "4417" are both the number; a longer one, such as a pincode, is not. */
+function complaintByNumber(said: string, req: AssistantRequest) {
+  const digits = said.replace(/(?<=\d)[\s-]+(?=\d)/g, "");
+  return req.complaints.find((c) =>
+    new RegExp(`(^|\\D|2026)${c.id.slice(-4)}(?!\\d)`).test(digits),
   );
+}
+
+/** "Use the same details", "my previous complaint": about the person, not "the road broke last week". */
+const SAME_DETAILS =
+  /\b(same|previous|earlier|last|old) (name|address|details?|information|complaints?|person)\b|(पिछल|पुरान|वही)\S* (नाम|पता|जानकारी|डिटेल|शिकायत)|(আগৰ|আগের|একেই|একই|পুৰণি|পুরনো|পুরোনো) (নাম|ঠিকনা|ঠিকানা|তথ্য|অভিযোগ)/iu;
+
+/** Words that say which problem an earlier complaint was about. */
+const NAMES_A_PROBLEM =
+  /garbage|waste|trash|electric|power|light|water|road|pothole|drain|kachra|bijli|paani|sadak|कचर|कूड़|बिजली|लाइट|पानी|सड़क|नाली|ड्रेनेज|জাৱৰ|আৱৰ্জনা|আবর্জনা|বিদ্যু|কাৰেণ্ট|কারেন্ট|লাইট|আলো|পানী|পানি|জল|পথ|ৰাস্তা|রাস্তা|নলা|নর্দমা|ড্রেন/iu;
+
+/** The complaint whose name and address a new one should use: by its number, else the newest. */
+function mentionedForDetails(req: AssistantRequest) {
+  const said = plainDigits(req.message.normalize("NFC"));
+  const byNumber = complaintByNumber(said, req);
+  if (byNumber) return byNumber;
+  // They have already said who they are, or "the same problem as before" without meaning a person
+  if (req.citizen || !SAME_DETAILS.test(said)) return undefined;
+  return req.complaints.find((c) => c.citizenName);
+}
+
+/** The earlier complaint the citizen means: by its number, by problem or name, else the newest. */
+function mentionedComplaint(heard: Understood, req: AssistantRequest) {
+  const said = plainDigits(req.message.normalize("NFC"));
+  const byNumber = complaintByNumber(said, req);
+  if (byNumber) return byNumber;
+
+  const id = heard.id.replace(/\D/g, "").slice(-4);
+  const guess = id ? req.complaints.find((c) => c.id.endsWith(id)) : undefined;
+  const isNamed = req.complaints.some(
+    (c) => c.citizenName && said.toLowerCase().includes(c.citizenName.toLowerCase()),
+  );
+  // The AI does not reliably take the newest one for "my previous complaint"
+  if (!guess || /\d/.test(said) || isNamed || NAMES_A_PROBLEM.test(said)) return guess;
+  const own = req.complaints.find((c) => c.citizenName && c.citizenName === req.citizen?.citizenName);
+  return own ?? req.complaints[0];
 }
 
 /** "In how many days?", but not "for how many days has it been like this". */
@@ -302,6 +379,32 @@ const FINISHED_EXTRA = wordSet(
 /** A clear yes. "Okay" is not one here. */
 const WANTS_MORE = wordSet("yes yeah yep हाँ हां हा হয় অঁ হ্যাঁ হ্যা");
 const HELLO = wordSet("hello hi hey namaste namaskar good morning afternoon evening नमस्ते नमस्कार हेलो हैलो নমস্কাৰ হেল্লো হেল্ল নমস্কার হ্যালো gargee गार्गी গাৰ্গী গার্গী");
+
+const SURE: Texts = { en: "Sure!", as: "নিশ্চয়!", bn: "নিশ্চয়ই!", hi: "ज़रूर!" };
+/** The message also has something for the complaint, so the AI must read it. */
+const HAS_DETAILS =
+  /\p{N}|\b(garbage|waste|trash|electric\w*|power|light|water|road|pothole|drain\w*|street\w*|name|address|status|near|house)\b|कचरा|कूड़ा|बिजली|पानी|सड़क|नाली|नाम|घर|पास|আৱৰ্জনা|আবর্জনা|বিদ্যুৎ|কাৰেণ্ট|কারেন্ট|পানী|পানি|জল|ৰাস্তা|রাস্তা|নলা|নালা|নাম|ঘৰ|ঘর|বাড়ি/iu;
+
+/** "Can you talk in Assamese?": agrees and asks the current question again, in that language. */
+export function answerLanguageRequest(
+  req: AssistantRequest,
+  lang: Language,
+): AssistantReply | undefined {
+  if (HAS_DETAILS.test(req.message.normalize("NFC"))) return undefined;
+  const known = req.pendingComplaint;
+  if (known) {
+    const next = askAgain(known, req, lang);
+    return { ...next, reply: `${SURE[lang]} ${next.reply}` };
+  }
+  const question = askedForMoreIn(req) ? ANYTHING_ELSE[lang] : ASK_PROBLEM[lang];
+  return answer(lang, `${SURE[lang]} ${question}`, "general_info", null);
+}
+
+/** Assamese, Bengali and Hindi digits as 0-9. */
+const plainDigits = (text: string) =>
+  text
+    .replace(/[\u09E6-\u09EF]/g, (d) => String(d.charCodeAt(0) - 0x09e6))
+    .replace(/[\u0966-\u096F]/g, (d) => String(d.charCodeAt(0) - 0x0966));
 
 /** Answers simple messages without calling Groq at all. */
 export function answerWithoutAi(req: AssistantRequest, lang: Language): AssistantReply | undefined {
@@ -367,9 +470,28 @@ function withoutFalseAlarm(heard: Understood, req: AssistantRequest): Understood
   };
 }
 
+/** "Near my house" says nothing about where that is. */
+const VAGUE_PLACE = new RegExp(
+  [
+    "((near|outside|behind|in front of|at|in|around|next to) )?(my|our) (house|home|place|area|street|road)",
+    "(मेरे|हमारे|अपने) (घर|इलाके|मोहल्ले|गली)( (के|में))?( (पास|सामने|बाहर|पीछे))?",
+    "(মোৰ|আমাৰ) ঘৰ(ৰ|ত)?( (ওচৰত|আগত|সন্মুখত|পিছফালে))?",
+    "(আমার|আমাদের) (বাড়ি|বাড়ির|ঘরের|বাসার)( (কাছে|সামনে|পাশে|পিছনে))?",
+  ]
+    .map((place) => `^${place.normalize("NFC")}$`)
+    .join("|"),
+  "iu",
+);
+
+/** Details given in the middle of a complaint belong to it, even when the AI took them for small talk. */
+function withGivenDetails(heard: Understood, req: AssistantRequest): Understood {
+  const given = heard.name || heard.address || heard.pincode;
+  return req.pendingComplaint && heard.intent === "other" && given ? { ...heard, intent: "complaint" } : heard;
+}
+
 /** Turns what Groq understood into Gargee's reply. */
 export function answerFrom(understood: Understood, req: AssistantRequest): AssistantReply {
-  const heard = withoutFalseAlarm(understood, req);
+  const heard = withGivenDetails(withoutFalseAlarm(understood, req), req);
   const { lang } = heard;
   const known = req.pendingComplaint;
 
@@ -382,14 +504,13 @@ export function answerFrom(understood: Understood, req: AssistantRequest): Assis
     case "time":
       return tellTime(req, lang);
     case "status": {
-      const digits = heard.id.replace(/\D/g, "");
-      const item = digits && req.complaints.find((c) => c.id.endsWith(digits.slice(-4)));
+      const item = mentionedComplaint(heard, req);
       if (item) return tellStatus(item, req, lang);
       return answer(lang, heard.reply.trim() || NOT_UNDERSTOOD[lang], "track_complaint", known);
     }
     case "complaint": {
       let address = cleanDetail(heard.address);
-      if (isFromOldComplaint(address, req)) address = "";
+      if (isFromOldComplaint(address, req) || VAGUE_PLACE.test(address.normalize("NFC"))) address = "";
       const found: Partial<Draft> = {
         category: heard.category,
         summary: heard.problem.trim(),
@@ -398,16 +519,33 @@ export function answerFrom(understood: Understood, req: AssistantRequest): Assis
         pincode: heard.pincode,
       };
       const news = Object.entries(found).filter(([, value]) => value);
-      const draft: Draft = { ...EMPTY_DRAFT, ...known, ...Object.fromEntries(news) };
+      // Another complaint in the same conversation: the citizen has already said who and where
+      // A new problem may refer to an earlier complaint: "same details as my previous one"
+      const mentioned = mentionedForDetails(req);
+      const citizen = mentioned && citizenOf(mentioned);
+      const caller = citizen ?? req.citizen;
+      const before = withCitizen(known, caller);
+      const draft: Draft = { ...before, ...Object.fromEntries(news) };
+      // This one is somewhere else, so the remembered pincode does not belong to it
+      const movedAway = before.locality === caller?.locality && draft.locality !== before.locality;
+      if (movedAway && !heard.pincode) draft.pincode = "";
       const changed = news.some(
         ([field, value]) => field !== "summary" && known?.[field as keyof Draft] !== value,
       );
       if (heard.agrees && !changed && isComplete(known) && askedToConfirmIn(req)) {
         return register(lang, known);
       }
-      return continueComplaint(draft, req, lang);
+      return { ...continueComplaint(draft, { ...req, citizen: caller }, lang), citizen };
     }
-    default:
-      return answer(lang, heard.reply.trim() || NOT_UNDERSTOOD[lang], "general_info", known);
+    default: {
+      const reply = heard.reply.trim() || NOT_UNDERSTOOD[lang];
+      // Something else was asked in the middle of a complaint: answer, then go on with it
+      if (known?.category && !reply.endsWith("?")) {
+        const next = askAgain(known, req, lang);
+        const end = /[.।!]$/.test(reply) ? "" : lang === "en" ? "." : "।";
+        return { ...next, reply: `${reply}${end} ${next.reply}` };
+      }
+      return answer(lang, reply, "general_info", known);
+    }
   }
 }
