@@ -74,3 +74,68 @@ export const feminineHindi = (text: string) =>
       verb === "गय" ? "गई" : verb === "आय" ? "आई" : `${verb}ी`,
     )
     .replace(/(ूँ|ूं|ऊँ|ऊं)गा(?![\u0900-\u0963])/g, "$1गी");
+
+const wordsOf = (text: string) =>
+  text.normalize("NFC").toLowerCase().split(/[\s,.?!।]+/).filter(Boolean);
+const wordList = (words: string) => new Set(words.normalize("NFC").split(" "));
+
+/** Everyday Hindi words; without any of them, Hindi letters may just be misheard English. */
+const HINDI_WORDS = wordList(
+  "है हैं हूँ हूं हो था थी थे का की के को में से पर ने मैं मेरा मेरी मेरे मुझे मुझसे हम हमारा हमारे हमारी आप आपका आपकी आपके तुम यह ये वह वो और या नहीं नही हाँ हां जी क्या क्यों कैसे कब कहाँ कहां कितने पास घर नाम पता पानी बिजली कचरा कूड़ा सड़क शिकायत समस्या रहा रही रहे गया गई करो करें करना कर दर्ज चाहिए बताओ बताइए नमस्ते नमस्कार धन्यवाद",
+);
+/** Hindi typed in English letters. */
+const ROMAN_HINDI_WORDS = wordList(
+  "hai hain hoon hun mein mera meri mere mujhe hum hamara hamare aap aapka tum yeh aur nahi nahin haan kya kyun kyon kaise kab kahan ghar naam pata pani paani bijli kachra kooda sadak shikayat raha rahi rahe gaya karo karna chahiye batao",
+);
+/** English that speech recognition wrote in Hindi, Assamese or Bengali letters. */
+const ENGLISH_IN_OTHER_LETTERS = wordList(
+  "माय माई मई नेम इज़ इज आई एम यू यौर योर द दी देयर देर इट वी आवर माइन कैन कुड वुड प्लीज प्लीज़ हाउस नियर नॉट वर्किंग वर्क्स वॉन्ट वांट नीड फ्रॉम विद गार्बेज स्ट्रीट ब्रोकन रजिस्टर कंप्लेंट मी " +
+    "মাই নেম ইজ আই এম ইউ ইয়োর দ্য দেয়ার দেয়াৰ ইট উই আওয়ার ক্যান প্লিজ প্লীজ হাউস হাউচ নিয়ার নিয়াৰ নট ওয়ার্কিং ওয়ান্ট নিড ফ্রম উইথ গার্বেজ গাৰ্বেজ স্ট্রিট ব্রোকেন রেজিস্টার কমপ্লেন কমপ্লেইন্ট",
+);
+/** Said in every language, so they do not tell which one is spoken. */
+const NEUTRAL_WORDS = wordList(
+  "हेलो हैलो हेल्लो हाय ओके ओ यस नो थैंक्यू थैंक यू सॉरी হেল্লো হ্যালো হেলো হাই ওকে ইয়েস নো থ্যাংক ইউ সরি",
+);
+/** Words of an English sentence, which names and addresses do not have. */
+const ENGLISH_WORDS = wordList(
+  "i i'm my me we our you your it there this that is isn't are am was has have do does don't can could want need please what when how why",
+);
+
+/**
+ * The language a text is clearly in, or undefined when it does not tell: a name, an address,
+ * "ok", or words that speech recognition wrote in the wrong letters.
+ */
+export function clearLanguage(
+  text: string,
+  selected: SpokenLanguage,
+  current?: SpokenLanguage,
+): SpokenLanguage | undefined {
+  const words = wordsOf(text);
+  const count = (list: Set<string>) => words.filter((word) => list.has(word)).length;
+  if (count(NEUTRAL_WORDS) === words.length) return undefined;
+  const eastern = [current, selected].find(isEastern);
+  const script = languageFromScript(text, eastern);
+  if (script === "en") {
+    if (count(ROMAN_HINDI_WORDS) >= 2) return "hi";
+    return words.length >= 3 ? "en" : undefined;
+  }
+  if (script === "hi" && count(HINDI_WORDS)) return "hi";
+  const told = script === "hi" ? undefined : assameseOrBengali(text);
+  if (told) return told;
+  if (count(ENGLISH_IN_OTHER_LETTERS)) return words.length >= 3 ? "en" : undefined;
+  // Nothing in it proves the language: that must not change a conversation
+  if (current) return isEastern(current) && isEastern(script) ? current : undefined;
+  return script;
+}
+
+/** True for a whole sentence, not just a word, a name or an address. */
+export function isSentence(text: string, language: SpokenLanguage): boolean {
+  const words = wordsOf(text);
+  if (words.length < 3) return false;
+  if (language !== "en") return true;
+  return words.some((word) => ENGLISH_WORDS.has(word) || ENGLISH_IN_OTHER_LETTERS.has(word));
+}
+
+/** The AI sometimes answers in another language than it was told to. */
+export const isWrittenIn = (text: string, language: SpokenLanguage) =>
+  /[\u0900-\u0963\u0966-\u09E5\u09F0-\u09FF]/.test(text) === (language !== "en");

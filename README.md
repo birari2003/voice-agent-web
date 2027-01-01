@@ -21,7 +21,7 @@ View your app in AI Studio: https://ai.studio/apps/e1ce321a-0dd1-4751-ba07-7c1ff
 
 ## Switch the voice between Gemini and ElevenLabs
 
-In `src/App.tsx`, `server/app.ts` and `server/speech.ts`, comment out every line
+In `src/App.tsx`, `server.ts`, `server/app.ts` and `server/speech.ts`, comment out every line
 marked `// GEMINI` and uncomment every line marked `// ELEVENLABS` (or the other
 way round). Then set `ELEVENLABS_API_KEY` or `GEMINI_API_KEY` in `.env` and in
 Netlify, and restart or redeploy.

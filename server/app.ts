@@ -4,6 +4,7 @@ import { pipeline, Readable } from "node:stream";
 import { createLiveSttSession, hasGeminiKey } from "./gemini.ts"; // GEMINI
 import { ServiceError } from "./errors.ts";
 import { askGroq, type Draft, hasGroqKey, isLanguage } from "./groq.ts";
+// import { firstAudio } from "./speech.ts"; // ELEVENLABS
 import { handleSpeech, MAX_MESSAGE_LENGTH } from "./speech.ts";
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
@@ -41,10 +42,10 @@ app.get("/api/health", (_req, res) => {
 });
 
 // Ears: temporary token for live speech-to-text
-app.post("/api/stt-token", async (_req, res) => {
+app.post("/api/stt-token", async (req, res) => {
   try {
     // res.json(await createRealtimeSttSession()); // ELEVENLABS
-    res.json(await createLiveSttSession()); // GEMINI
+    res.json(await createLiveSttSession(req.body?.givingDetails === true)); // GEMINI
   } catch (err) {
     sendError(res, err);
   }
@@ -96,9 +97,16 @@ app.post("/api/assistant", async (req, res) => {
     pincode: text(draft.pincode, 6),
   };
 
+  const caller = isObjectRecord(body.citizen) ? body.citizen : null;
+  const citizen = caller && {
+    citizenName: text(caller.citizenName, 100),
+    locality: text(caller.locality, 200),
+    pincode: text(caller.pincode, 6),
+  };
+
   const complaints = (Array.isArray(body.complaints) ? body.complaints : [])
     .filter(isObjectRecord)
-    .slice(0, 15)
+    .slice(0, 50)
     .map((item) => ({
       id: text(item.id, 40),
       category: text(item.category, 100),
@@ -107,20 +115,26 @@ app.post("/api/assistant", async (req, res) => {
       summary: text(item.summary, 200),
       status: text(item.status, 40),
       registeredOn: text(item.createdAt, 40),
+      registeredNow: item.registeredNow === true ? "yes" : "",
+      citizenName: text(item.citizenName, 100),
+      pincode: text(item.pincode, 6),
     }));
 
   try {
-    res.json(
-      await askGroq({
-        message,
-        language: isLanguage(body.language) ? body.language : "en",
-        spoken: isLanguage(body.spoken) ? body.spoken : undefined,
-        spokenOnRequest: body.spokenOnRequest === true,
-        history,
-        pendingComplaint,
-        complaints,
-      }),
-    );
+    const startedAt = Date.now();
+    const reply = await askGroq({
+      message,
+      language: isLanguage(body.language) ? body.language : "en",
+      spoken: isLanguage(body.spoken) ? body.spoken : undefined,
+      spokenOnRequest: body.spokenOnRequest === true,
+      history,
+      pendingComplaint,
+      citizen,
+      complaints,
+    });
+    console.log(`Answer ${Date.now() - startedAt} ms`);
+    // res.json({ ...reply, audio: body.speak === true ? await firstAudio(reply) : undefined }); // ELEVENLABS
+    res.json(reply); // GEMINI: the voice is streamed by /api/tts, which starts sooner
   } catch (err) {
     sendError(res, err);
   }

@@ -1,4 +1,5 @@
 import { ServiceError, toServiceError } from "./errors.ts";
+import { countGemini } from "./limits.ts";
 import type { SpokenLanguage } from "./language.ts";
 
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta";
@@ -8,8 +9,10 @@ const LIVE_FIRST_AUDIO_TIMEOUT_MS = 5000;
 const BACKUP_FIRST_AUDIO_TIMEOUT_MS = 12000;
 
 const STT_MODEL = "models/gemini-transcribe-live-1";
-/** Pause after which the citizen's sentence counts as finished. */
-const END_OF_TURN_SILENCE_MS = 1200;
+/** Pause after which the citizen's sentence counts as finished. Shorter answers sooner, but may cut them off. */
+const END_OF_TURN_SILENCE_MS = 700;
+/** People pause while they give their name, address or pincode. */
+const DETAILS_SILENCE_MS = 1100;
 
 /** Starts speaking within a second. */
 const LIVE_VOICE_MODEL = () => process.env.GEMINI_LIVE_VOICE_MODEL?.trim() || "gemini-4-live";
@@ -61,13 +64,13 @@ async function post(path: string, body: unknown, signal: AbortSignal): Promise<R
  * single-use token that only works for this setup, so the real API key never
  * leaves this server.
  */
-export async function createLiveSttSession(): Promise<{ token: string; setup: unknown }> {
+export async function createLiveSttSession(givingDetails = false): Promise<{ token: string; setup: unknown }> {
   const setup = {
     model: STT_MODEL,
     generationConfig: { responseModalities: ["TEXT"] },
     inputAudioTranscription: { languageCodes: ["as-IN", "bn-IN", "hi-IN", "en-IN"] },
     realtimeInputConfig: {
-      automaticActivityDetection: { silenceDurationMs: END_OF_TURN_SILENCE_MS },
+      automaticActivityDetection: { silenceDurationMs: givingDetails ? DETAILS_SILENCE_MS : END_OF_TURN_SILENCE_MS },
     },
   };
   const response = await post(
@@ -76,6 +79,7 @@ export async function createLiveSttSession(): Promise<{ token: string; setup: un
     AbortSignal.timeout(TOKEN_TIMEOUT_MS),
   );
   const { name } = (await response.json()) as { name: string };
+  countGemini("listening");
   return { token: name, setup };
 }
 
@@ -224,6 +228,7 @@ export async function streamSpeech(
       // Wait for the first sound: until then the next voice can still take over
       const first = await audio.next();
       if (first.done) throw new Error("no audio in the reply");
+      countGemini("voice", name);
       return new ReadableStream<Uint8Array>({
         start: (out) => out.enqueue(first.value),
         pull: async (out) => {
@@ -237,6 +242,7 @@ export async function streamSpeech(
     } catch (err) {
       controller.abort();
       console.error(`${name} could not speak:`, (err as Error).message);
+      countGemini("failed", name);
       failure = err instanceof ServiceError ? err : toServiceError("Gemini", 0);
       // A missing key fails for every voice
       if (err instanceof ServiceError && err.code === "MISSING_API_KEY") break;

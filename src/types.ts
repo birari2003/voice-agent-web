@@ -83,8 +83,13 @@ export interface ChatMessageItem {
   suggestedFollowUps?: string[];
 }
 
+/** What the caller need not say again for another complaint */
+export type Citizen = Pick<ComplaintDraft, "citizenName" | "locality" | "pincode">;
+
 export interface AssistantApiResponse {
   reply: string;
+  /** The start of the reply as base64 MP3; missing when the voice was slow or failed */
+  audio?: string;
   intent: AssistantIntent;
   language?: LanguageCode;
   /** The citizen asked Gargee to speak this language */
@@ -93,6 +98,8 @@ export interface AssistantApiResponse {
   conversationDone: boolean;
   needsOfficialVerification: boolean;
   trackingQueryId: string;
+  /** Who registered the complaint that was just mentioned: taken to be the caller */
+  citizen?: Citizen;
   complaintDraft: ComplaintDraft;
   suggestedFollowUps: string[];
 }

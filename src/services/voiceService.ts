@@ -1,11 +1,16 @@
 import { AssistantServiceError } from "./assistantService";
 import { recordPlayback, recordSamples } from "./recordingStore";
+import { splitForSpeech } from "./speechPieces";
 import type { LanguageCode } from "../types";
 
 const REALTIME_STT_URL = "wss://api.elevenlabs.io/v1/speech-to-text/realtime";
 const SAMPLE_RATE = 16000;
-/** Pause after which the citizen's sentence counts as finished. */
-const END_OF_TURN_SILENCE_SECS = 1.2;
+/** Pause after which the citizen's sentence counts as finished. Shorter answers sooner, but may cut them off. */
+const END_OF_TURN_SILENCE_SECS = 0.7;
+/** People pause between their name, address and pincode. */
+const DETAILS_SILENCE_SECS = 1.1;
+/** ElevenLabs tokens last 15 minutes. */
+const TOKEN_MAX_AGE_MS = 10 * 60 * 1000;
 /** Stop listening (and stop using credits) when nobody speaks. */
 const NO_SPEECH_TIMEOUT_MS = 20000;
 /** After a manual stop, how long to wait for the final transcript. */
@@ -21,6 +26,8 @@ export interface RecognitionSession {
 }
 
 export interface StartRecognitionOptions {
+  /** The citizen is giving their name, address or pincode: allow longer pauses. */
+  givingDetails?: boolean;
   onInterim: (text: string) => void;
   onVolume: (level: number) => void;
   /** Called once with the finished sentence, or "" when nothing was said. */
@@ -103,6 +110,28 @@ function cleanTranscript(text: unknown): string {
   return typeof text === "string" ? text.replace(/\([^)]*\)|\[[^\]]*\]/g, "").trim() : "";
 }
 
+interface SttSession {
+  token: string;
+  modelId: string;
+}
+let prepared: { session: Promise<SttSession | null>; at: number } | null = null;
+
+const requestSttSession = async (): Promise<SttSession> => (await postJson("/api/stt-token")).json();
+
+/** Call while Gargee is speaking, so that listening starts without waiting for the server. */
+export function prepareListening(_givingDetails?: boolean): void {
+  if (prepared && Date.now() - prepared.at < TOKEN_MAX_AGE_MS) return;
+  prepared = { session: requestSttSession().catch(() => null), at: Date.now() };
+}
+
+/** Each token works once. */
+async function takeSttSession(): Promise<SttSession> {
+  const ready = prepared;
+  prepared = null;
+  const session = ready && Date.now() - ready.at < TOKEN_MAX_AGE_MS ? await ready.session : null;
+  return session ?? requestSttSession();
+}
+
 export function startVoiceRecognition(options: StartRecognitionOptions): RecognitionSession {
   let done = false;
   let stopping = false;
@@ -181,7 +210,7 @@ export function startVoiceRecognition(options: StartRecognitionOptions): Recogni
   };
 
   const openSocket = async () => {
-    const { token, modelId } = await (await postJson("/api/stt-token")).json();
+    const { token, modelId } = await takeSttSession();
     if (done) return;
 
     // No language_code: ElevenLabs detects Assamese, Bengali, Hindi or English by itself
@@ -190,7 +219,7 @@ export function startVoiceRecognition(options: StartRecognitionOptions): Recogni
       token,
       audio_format: `pcm_${SAMPLE_RATE}`,
       commit_strategy: "vad",
-      vad_silence_threshold_secs: String(END_OF_TURN_SILENCE_SECS),
+      vad_silence_threshold_secs: String(options.givingDetails ? DETAILS_SILENCE_SECS : END_OF_TURN_SILENCE_SECS),
     });
     socket = new WebSocket(`${REALTIME_STT_URL}?${query}`);
     socket.onopen = () => {
@@ -252,22 +281,13 @@ export function unlockAudio(): void {
   if (playbackCtx.state === "suspended") void playbackCtx.resume();
 }
 
-/** Short pieces start playing sooner than one long recording. */
-function splitForSpeech(text: string): string[] {
-  const pieces: string[] = [];
-  for (const sentence of text.split(/(?<=[।?!.])\s+/)) {
-    const last = pieces.length - 1;
-    if (last >= 0 && pieces[last].length < 30) pieces[last] += ` ${sentence}`;
-    else pieces.push(sentence);
-  }
-  return pieces.filter((piece) => piece.trim());
-}
-
 /** Resolves true when everything was spoken, false when it was stopped. Throws if speech fails. */
 export async function speakAssistantText(
   text: string,
   record = false,
   language?: LanguageCode,
+  /** The first piece as base64 MP3, when it came along with the reply */
+  firstAudio?: string,
 ): Promise<boolean> {
   stopAssistantSpeech();
   unlockAudio();
@@ -280,6 +300,16 @@ export async function speakAssistantText(
   const load = async (piece: string) => {
     const response = await postJson("/api/tts", { text: piece, language }, signal);
     return ctx.decodeAudioData(await response.arrayBuffer());
+  };
+  const loadFirst = async (piece: string) => {
+    if (firstAudio) {
+      try {
+        return await ctx.decodeAudioData(Uint8Array.from(atob(firstAudio), (c) => c.charCodeAt(0)).buffer);
+      } catch (err) {
+        console.error("Could not play the audio sent with the reply:", err);
+      }
+    }
+    return load(piece);
   };
   const play = (buffer: AudioBuffer) =>
     new Promise<void>((resolve) => {
@@ -297,7 +327,7 @@ export async function speakAssistantText(
 
   try {
     const pieces = splitForSpeech(text);
-    let next = pieces.length ? load(pieces[0]) : null;
+    let next = pieces.length ? loadFirst(pieces[0]) : null;
     for (let i = 0; next; i += 1) {
       const buffer = await next;
       if (signal.aborted) return false;

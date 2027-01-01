@@ -24,6 +24,7 @@ import {
 } from "./services/recordingStore";
 import {
   isVoiceInputSupported,
+  prepareListening,
   RecognitionSession,
   speakAssistantText,
   startVoiceRecognition,
@@ -33,6 +34,7 @@ import {
 } from "./services/geminiVoiceService"; // GEMINI
 import {
   ChatMessageItem,
+  Citizen,
   ComplaintDraft,
   ComplaintRecord,
   LanguageCode,
@@ -70,9 +72,15 @@ type PendingComplaint = DraftFields & { originalWords: string };
 /** Newly heard details win; anything not repeated is kept. */
 function mergeDraft(known: DraftFields | null, heard: DraftFields): DraftFields {
   const merged = { ...heard };
+  // With a category it is the whole complaint: what is empty there was removed on purpose
+  if (heard.category) return merged;
   for (const field of DRAFT_FIELDS) merged[field] = heard[field] || known?.[field] || "";
   return merged;
 }
+
+/** Still asking for the name, address or pincode: people pause while giving those. */
+const isGivingDetails = (draft: DraftFields | null) =>
+  Boolean(draft && !(draft.citizenName && draft.locality && draft.pincode));
 
 function nowTime(): string {
   return new Date().toLocaleTimeString("en-IN", {
@@ -133,6 +141,8 @@ export default function App() {
   const greetedRef = useRef(false);
   /** What Gargee is speaking in this conversation, and whether the citizen asked for it */
   const spokenRef = useRef<{ language?: LanguageCode; onRequest: boolean }>({ onRequest: false });
+  /** Who is calling, from a complaint they registered or asked about; forgotten when the conversation ends */
+  const citizenRef = useRef<Citizen | null>(null);
   /** When the citizen first spoke or typed about the current complaint */
   const callStartRef = useRef<number | null>(null);
   const voiceSupported = isVoiceInputSupported();
@@ -171,12 +181,19 @@ export default function App() {
 
   /** Resolves true only when the whole message was spoken. */
   const speakMessage = useCallback(
-    async (msg: ChatMessageItem, record = false): Promise<boolean> => {
+    async (
+      msg: ChatMessageItem,
+      record = false,
+      firstAudio?: string,
+      givingDetails = false,
+    ): Promise<boolean> => {
+      // In a spoken conversation she listens right after speaking
+      if (record) prepareListening(givingDetails);
       setSpeakingMessageId(msg.id);
       setVoiceState("speaking");
       let finished = false;
       try {
-        finished = await speakAssistantText(msg.text, record, msg.language);
+        finished = await speakAssistantText(msg.text, record, msg.language, firstAudio);
         // Stopped by the user: whoever stopped it has already set the next state
         if (!finished) return false;
       } catch (err) {
@@ -244,7 +261,7 @@ export default function App() {
         viaVoice,
       };
 
-      // A registered complaint is finished: the next one must not reuse its name or address.
+      // A registered complaint is finished. The name and address are kept in citizenRef.
       // Only Gargee's "registered, anything else?" stays, so that "no" can be understood.
       const history = messages
         .slice(Math.max(0, messages.findLastIndex((m) => m.complaintCard)))
@@ -262,7 +279,9 @@ export default function App() {
           spokenOnRequest: spokenRef.current.onRequest,
           history,
           pendingComplaint,
+          citizen: citizenRef.current,
           complaints,
+          registeredNow: messages.flatMap((m) => m.complaintCard?.id ?? []),
           signal: controller.signal,
         });
 
@@ -272,6 +291,9 @@ export default function App() {
           language: result.language ?? spokenRef.current.language,
           onRequest: result.languageRequested || spokenRef.current.onRequest,
         };
+
+        // They asked about an earlier complaint: from now on that is who is calling
+        if (result.citizen) citizenRef.current = result.citizen;
 
         let complaintCard: ComplaintRecord | undefined;
         const draft = result.complaintDraft;
@@ -296,6 +318,11 @@ export default function App() {
               ].map((m) => ({ role: m.role, text: m.text })),
             },
           );
+          citizenRef.current = {
+            citizenName: merged.citizenName,
+            locality: merged.locality,
+            pincode: merged.pincode,
+          };
           callStartRef.current = null;
           setComplaints(loadDemoComplaints());
           setHighlightedComplaintId(complaintCard.id);
@@ -311,6 +338,9 @@ export default function App() {
         } else if (result.intent !== "civic_complaint") {
           setPendingComplaint(null);
         }
+
+        // The next one to speak may be someone else, even if the goodbye could not be played
+        if (result.conversationDone) citizenRef.current = null;
 
         const assistantMsg: ChatMessageItem = {
           id: makeMessageId("a"),
@@ -329,7 +359,14 @@ export default function App() {
         if (result.trackingQueryId) focusComplaintInList(result.trackingQueryId);
 
         // The conversation is not on screen, so typed messages are answered aloud too
-        const finished = await speakMessage(assistantMsg, viaVoice);
+        const hasDraft = DRAFT_FIELDS.some((field) => draft[field]);
+        const openDraft = hasDraft ? merged : result.intent === "civic_complaint" ? pendingComplaint : null;
+        const finished = await speakMessage(
+          assistantMsg,
+          viaVoice,
+          result.audio,
+          !complaintCard && isGivingDetails(openDraft),
+        );
         if (viaVoice) {
           if (complaintCard) {
             if (currentRecording() === recording) resetRecording();
@@ -390,6 +427,7 @@ export default function App() {
     };
 
     recognitionRef.current = startVoiceRecognition({
+      givingDetails: isGivingDetails(pendingComplaint),
       onInterim: setInterimTranscript,
       onVolume: setVolumeLevel,
       onResult: (spoken) => {
@@ -408,7 +446,7 @@ export default function App() {
         showVoiceError(code === "mic_blocked" ? t.micBlocked : t.voiceFailed);
       },
     });
-  }, [showVoiceError, stopAllAudio, t]);
+  }, [pendingComplaint, showVoiceError, stopAllAudio, t]);
 
   // The conversation loop outlives single renders, so it always calls the latest handlers
   const sendMessageRef = useRef(handleSendMessage);
@@ -460,6 +498,7 @@ export default function App() {
     setSessionEnded(true);
     greetedRef.current = false;
     spokenRef.current = { onRequest: false };
+    citizenRef.current = null;
     callStartRef.current = null;
     resetRecording();
     setPendingComplaint(null);

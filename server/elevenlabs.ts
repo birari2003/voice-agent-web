@@ -1,4 +1,5 @@
 import { ServiceError, toServiceError } from "./errors.ts";
+import { logElevenLabsLimit } from "./limits.ts";
 
 const API_BASE = "https://api.elevenlabs.io/v1";
 
@@ -8,10 +9,10 @@ const REALTIME_STT_MODELS: Record<string, string> = {
   scribe_v2: "scribe_v2_realtime",
 };
 
-const apiKey = () => process.env.ELEVENLABS_API_KEY?.trim() || "";
+export const elevenLabsKey = () => process.env.ELEVENLABS_API_KEY?.trim() || "";
 const timeoutMs = () => Number(process.env.ELEVENLABS_TIMEOUT_MS) || 30000;
 
-export const hasElevenLabsKey = () => Boolean(apiKey());
+export const hasElevenLabsKey = () => Boolean(elevenLabsKey());
 
 export type SpokenLanguage = "en" | "as" | "bn" | "hi";
 
@@ -37,14 +38,14 @@ export function languageFromScript(text: string, selected?: SpokenLanguage): Spo
 }
 
 async function post(path: string, body?: unknown): Promise<Response> {
-  if (!apiKey()) {
+  if (!elevenLabsKey()) {
     throw new ServiceError("ELEVENLABS_API_KEY is missing in .env.", 503, "MISSING_API_KEY");
   }
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
       method: "POST",
-      headers: { "xi-api-key": apiKey(), "Content-Type": "application/json" },
+      headers: { "xi-api-key": elevenLabsKey(), "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(timeoutMs()),
     });
@@ -78,18 +79,49 @@ function speakableIds(text: string): string {
   });
 }
 
+/** Gargee repeats many sentences, such as "What is your name?": their audio is made only once. */
+const spokenBefore = new Map<string, Buffer>();
+const MAX_SPOKEN_BEFORE = 100;
+/** Being made now: asking for the same sentence again waits for it instead of paying twice. */
+const beingMade = new Map<string, Promise<Buffer>>();
+
 /** `replyLanguage` picks between Assamese and Bengali pronunciation. */
 export async function synthesizeSpeech(text: string, replyLanguage?: SpokenLanguage): Promise<Buffer> {
   const script = languageFromScript(text);
   const language = isEastern(script) && isEastern(replyLanguage) ? replyLanguage : script;
   const voiceId = process.env.ELEVENLABS_VOICE_ID?.trim() || "EXAVITQu4vr4xnSDxMaL";
+  const model = process.env.ELEVENLABS_TTS_MODEL?.trim() || "eleven_v4_turbo";
+  const key = [voiceId, model, language, text].join("|");
+  const ready = spokenBefore.get(key);
+  if (ready) return ready;
+  const running = beingMade.get(key);
+  if (running) return running;
+  const made = makeSpeech(text, voiceId, model, language, key).finally(() => beingMade.delete(key));
+  beingMade.set(key, made);
+  return made;
+}
+
+async function makeSpeech(
+  text: string,
+  voiceId: string,
+  model: string,
+  language: SpokenLanguage,
+  key: string,
+): Promise<Buffer> {
   const response = await post(
     `/text-to-speech/${encodeURIComponent(voiceId)}/stream?output_format=mp3_44100_128`,
     {
       text: speakableIds(text),
-      model_id: process.env.ELEVENLABS_TTS_MODEL?.trim() || "eleven_v4_turbo",
+      model_id: model,
       language_code: language,
     },
   );
-  return Buffer.from(await response.arrayBuffer());
+  const audio = Buffer.from(await response.arrayBuffer());
+  void logElevenLabsLimit(elevenLabsKey());
+  // Sentences with numbers are about one citizen's complaint and hardly repeat
+  if (!/\p{N}/u.test(text)) {
+    if (spokenBefore.size >= MAX_SPOKEN_BEFORE) spokenBefore.delete(spokenBefore.keys().next().value!);
+    spokenBefore.set(key, audio);
+  }
+  return audio;
 }

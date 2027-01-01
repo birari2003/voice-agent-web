@@ -11,6 +11,8 @@ const MAX_STT_CONNECTIONS = 3;
 const NO_SPEECH_TIMEOUT_MS = 20000;
 /** After a manual stop, how long to wait for the final transcript. */
 const FINAL_TRANSCRIPT_WAIT_MS = 2000;
+/** A Gemini token must be used within a minute. */
+const TOKEN_MAX_AGE_MS = 45_000;
 
 export type VoiceErrorCode = "mic_blocked" | "service_failed";
 
@@ -22,6 +24,8 @@ export interface RecognitionSession {
 }
 
 export interface StartRecognitionOptions {
+  /** The citizen is giving their name, address or pincode: allow longer pauses. */
+  givingDetails?: boolean;
   onInterim: (text: string) => void;
   onVolume: (level: number) => void;
   /** Called once with the finished sentence, or "" when nothing was said. */
@@ -104,6 +108,32 @@ function cleanTranscript(text: unknown): string {
   return typeof text === "string" ? text.replace(/\([^)]*\)|\[[^\]]*\]/g, "").trim() : "";
 }
 
+interface SttSession {
+  token: string;
+  setup: unknown;
+}
+let prepared: { session: Promise<SttSession | null>; givingDetails: boolean; at: number } | null = null;
+
+const requestSttSession = async (givingDetails: boolean): Promise<SttSession> =>
+  (await postJson("/api/stt-token", { givingDetails })).json();
+
+/** Call while Gargee is speaking, so that listening starts without waiting for the server. */
+export function prepareListening(givingDetails = false): void {
+  prepared = {
+    session: requestSttSession(givingDetails).catch(() => null),
+    givingDetails,
+    at: Date.now(),
+  };
+}
+
+/** Each token works once, and only for the pause length it was made for. */
+async function takeSttSession(givingDetails: boolean): Promise<SttSession> {
+  const ready = prepared;
+  prepared = null;
+  const usable = ready && ready.givingDetails === givingDetails && Date.now() - ready.at < TOKEN_MAX_AGE_MS;
+  return (usable ? await ready.session : null) ?? requestSttSession(givingDetails);
+}
+
 export function startVoiceRecognition(options: StartRecognitionOptions): RecognitionSession {
   let done = false;
   let stopping = false;
@@ -182,7 +212,7 @@ export function startVoiceRecognition(options: StartRecognitionOptions): Recogni
 
   const openSocket = async () => {
     connections += 1;
-    const { token, setup } = await (await postJson("/api/stt-token")).json();
+    const { token, setup } = await takeSttSession(Boolean(options.givingDetails));
     if (done) return;
 
     socket = new WebSocket(`${LIVE_STT_URL}?access_token=${encodeURIComponent(token)}`);
@@ -251,6 +281,10 @@ const PIECE_SAMPLES = SPEECH_SAMPLE_RATE / 5;
 /** Head start before playing, so a slow network does not cause gaps. */
 const HEAD_START_SECS = 0.4;
 
+/** Gargee repeats many sentences, such as "Please tell me your name.": kept, they start at once and cost nothing. */
+const spokenBefore = new Map<string, Float32Array<ArrayBuffer>[]>();
+const MAX_SPOKEN_BEFORE = 60;
+
 let playbackCtx: AudioContext | null = null;
 let stopCurrentSpeech: (() => void) | null = null;
 
@@ -292,6 +326,8 @@ export async function speakAssistantText(
   text: string,
   record = false,
   language?: LanguageCode,
+  /** Only ElevenLabs sends audio along with the reply */
+  _firstAudio?: string,
 ): Promise<boolean> {
   stopAssistantSpeech();
   unlockAudio();
@@ -324,11 +360,25 @@ export async function speakAssistantText(
   };
 
   try {
-    // One request for the whole reply: the free tier allows only a few per minute
-    const response = await postJson("/api/tts", { text, language }, signal);
-    for await (const samples of readPieces(response.body!)) {
-      if (signal.aborted) return false;
-      play(samples);
+    const key = `${language}|${text}`;
+    const kept = spokenBefore.get(key);
+    if (kept) {
+      playAt = ctx.currentTime; // all there, so no head start is needed
+      kept.forEach(play);
+    } else {
+      // One request for the whole reply: the free tier allows only a few per minute
+      const response = await postJson("/api/tts", { text, language }, signal);
+      const pieces: Float32Array<ArrayBuffer>[] = [];
+      for await (const samples of readPieces(response.body!)) {
+        if (signal.aborted) return false;
+        pieces.push(samples);
+        play(samples);
+      }
+      // Sentences with numbers are about one complaint and hardly repeat
+      if (pieces.length && !/\p{N}/u.test(text)) {
+        if (spokenBefore.size >= MAX_SPOKEN_BEFORE) spokenBefore.delete(spokenBefore.keys().next().value!);
+        spokenBefore.set(key, pieces);
+      }
     }
     await lastPiece;
     return !signal.aborted;
