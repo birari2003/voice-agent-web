@@ -9,6 +9,12 @@ const SAMPLE_RATE = 16000;
 const END_OF_TURN_SILENCE_SECS = 0.7;
 /** People pause between their name, address and pincode. */
 const DETAILS_SILENCE_SECS = 1.1;
+/** The full sentence is mostly there well before it counts as finished: after this much quiet it is likely complete. */
+const LIKELY_DONE_QUIET_MS = 300;
+/** And the text has not changed for this long. */
+const LIKELY_DONE_STABLE_MS = 200;
+/** Quieter than this part of their loudest moment: not speaking. */
+const QUIET_PART = 0.2;
 /** ElevenLabs tokens last 15 minutes. */
 const TOKEN_MAX_AGE_MS = 10 * 60 * 1000;
 /** Stop listening (and stop using credits) when nobody speaks. */
@@ -29,6 +35,8 @@ export interface StartRecognitionOptions {
   /** The citizen is giving their name, address or pincode: allow longer pauses. */
   givingDetails?: boolean;
   onInterim: (text: string) => void;
+  /** Called at most once, before onResult: probably the finished sentence, so the answer can be prepared. */
+  onLikelyResult?: (text: string) => void;
   onVolume: (level: number) => void;
   /** Called once with the finished sentence, or "" when nothing was said. */
   onResult: (text: string) => void;
@@ -136,6 +144,10 @@ export function startVoiceRecognition(options: StartRecognitionOptions): Recogni
   let done = false;
   let stopping = false;
   let latestText = "";
+  let latestTextAt = 0;
+  let loudest = 0;
+  let lastLoudAt = 0;
+  let likelyGiven = false;
   let stream: MediaStream | null = null;
   let audioCtx: AudioContext | null = null;
   let socket: WebSocket | null = null;
@@ -177,6 +189,16 @@ export function startVoiceRecognition(options: StartRecognitionOptions): Recogni
     );
   };
 
+  const checkLikelyDone = (volume: number) => {
+    const now = performance.now();
+    loudest = Math.max(loudest, volume);
+    if (volume > loudest * QUIET_PART) lastLoudAt = now;
+    if (likelyGiven || !latestText) return;
+    if (now - lastLoudAt < LIKELY_DONE_QUIET_MS || now - latestTextAt < LIKELY_DONE_STABLE_MS) return;
+    likelyGiven = true;
+    options.onLikelyResult?.(latestText);
+  };
+
   const openMicrophone = async () => {
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -201,7 +223,9 @@ export function startVoiceRecognition(options: StartRecognitionOptions): Recogni
     const recorder = new AudioWorkletNode(audioCtx, "pcm-recorder", { numberOfOutputs: 0 });
     recorder.port.onmessage = (event: MessageEvent<Int16Array>) => {
       if (done || stopping) return;
-      options.onVolume(volumeOf(event.data));
+      const volume = volumeOf(event.data);
+      options.onVolume(volume);
+      checkLikelyDone(volume);
       recordSamples(event.data);
       if (socket?.readyState === WebSocket.OPEN) sendAudio(event.data);
       else waiting.push(event.data);
@@ -230,6 +254,7 @@ export function startVoiceRecognition(options: StartRecognitionOptions): Recogni
       if (message.message_type === "partial_transcript") {
         const text = cleanTranscript(message.text);
         if (text) {
+          if (text !== latestText) latestTextAt = performance.now();
           latestText = text;
           options.onInterim(text);
         }

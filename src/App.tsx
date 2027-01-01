@@ -32,6 +32,7 @@ import {
   unlockAudio,
 } from "./services/voiceService";
 import {
+  AssistantApiResponse,
   ChatMessageItem,
   Citizen,
   ComplaintDraft,
@@ -76,6 +77,12 @@ function mergeDraft(known: DraftFields | null, heard: DraftFields): DraftFields 
   for (const field of DRAFT_FIELDS) merged[field] = heard[field] || known?.[field] || "";
   return merged;
 }
+
+/** The same words, even when the final text has other punctuation or capitals. */
+const sameWords = (a: string, b: string) => {
+  const words = (text: string) => text.normalize("NFC").toLowerCase().replace(/[\s\p{P}]+/gu, " ").trim();
+  return words(a) === words(b);
+};
 
 function nowTime(): string {
   return new Date().toLocaleTimeString("en-IN", {
@@ -127,6 +134,12 @@ export default function App() {
 
   const recognitionRef = useRef<RecognitionSession | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  /** An answer asked for while the citizen has probably, but not surely, finished speaking */
+  const earlyRef = useRef<{
+    text: string;
+    controller: AbortController;
+    answer: Promise<AssistantApiResponse>;
+  } | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const rightPanelRef = useRef<HTMLDivElement | null>(null);
   // True during a hands-free conversation: after each spoken reply, listen again
@@ -155,6 +168,8 @@ export default function App() {
     handsFreeRef.current = false;
     recognitionRef.current?.abort();
     recognitionRef.current = null;
+    earlyRef.current?.controller.abort();
+    earlyRef.current = null;
     stopAssistantSpeech();
     setSpeakingMessageId(null);
     setInterimTranscript("");
@@ -228,16 +243,53 @@ export default function App() {
     }, 3200);
   }, []);
 
+  const askAssistant = useCallback(
+    (text: string, signal: AbortSignal) => {
+      // A registered complaint is finished. The name and address are kept in citizenRef.
+      // Only Gargee's "registered, anything else?" stays, so that "no" can be understood.
+      const history = messages
+        .slice(Math.max(0, messages.findLastIndex((m) => m.complaintCard)))
+        .filter((m) => !m.isError)
+        .map((m) => ({ role: m.role, text: m.text }));
+      return sendAssistantMessage({
+        message: text,
+        language,
+        spoken: spokenRef.current.language,
+        spokenOnRequest: spokenRef.current.onRequest,
+        history,
+        pendingComplaint,
+        citizen: citizenRef.current,
+        complaints,
+        registeredNow: messages.flatMap((m) => m.complaintCard?.id ?? []),
+        signal,
+      });
+    },
+    [complaints, language, messages, pendingComplaint],
+  );
+
+  /** Nothing changes until the sentence is final, so a wrong guess is simply thrown away. */
+  const askEarly = useCallback(
+    (text: string) => {
+      const controller = new AbortController();
+      const answer = askAssistant(text, controller.signal);
+      answer.catch(() => {}); // handled if it is used
+      earlyRef.current = { text, controller, answer };
+    },
+    [askAssistant],
+  );
+
   const handleSendMessage = useCallback(
     async (rawText: string, viaVoice = false) => {
       const text = rawText.trim();
       if (!text) return;
 
+      const early = viaVoice && earlyRef.current && sameWords(earlyRef.current.text, text) ? earlyRef.current : null;
+      if (early) earlyRef.current = null; // in use now: stopAllAudio must not cancel it
       stopAllAudio();
       if (!viaVoice) unlockAudio();
       handsFreeRef.current = viaVoice;
       abortRef.current?.abort();
-      const controller = new AbortController();
+      const controller = early?.controller ?? new AbortController();
       abortRef.current = controller;
 
       callStartRef.current ??= Date.now();
@@ -251,29 +303,16 @@ export default function App() {
         viaVoice,
       };
 
-      // A registered complaint is finished. The name and address are kept in citizenRef.
-      // Only Gargee's "registered, anything else?" stays, so that "no" can be understood.
-      const history = messages
-        .slice(Math.max(0, messages.findLastIndex((m) => m.complaintCard)))
-        .filter((m) => !m.isError)
-        .map((m) => ({ role: m.role, text: m.text }));
-
       setMessages((prev) => [...prev, userMsg]);
       setVoiceState("processing");
 
       try {
-        const result = await sendAssistantMessage({
-          message: text,
-          language,
-          spoken: spokenRef.current.language,
-          spokenOnRequest: spokenRef.current.onRequest,
-          history,
-          pendingComplaint,
-          citizen: citizenRef.current,
-          complaints,
-          registeredNow: messages.flatMap((m) => m.complaintCard?.id ?? []),
-          signal: controller.signal,
-        });
+        const result = await (early
+          ? early.answer.catch((err) => {
+              if (controller.signal.aborted) throw err;
+              return askAssistant(text, controller.signal);
+            })
+          : askAssistant(text, controller.signal));
 
         if (controller.signal.aborted) return;
 
@@ -386,7 +425,7 @@ export default function App() {
       }
     },
     [
-      complaints,
+      askAssistant,
       focusComplaintInList,
       language,
       messages,
@@ -415,6 +454,7 @@ export default function App() {
           !(pendingComplaint.citizenName && pendingComplaint.locality && pendingComplaint.pincode),
       ),
       onInterim: setInterimTranscript,
+      onLikelyResult: (text) => askEarlyRef.current(text),
       onVolume: setVolumeLevel,
       onResult: (spoken) => {
         finishListening();
@@ -437,9 +477,11 @@ export default function App() {
   // The conversation loop outlives single renders, so it always calls the latest handlers
   const sendMessageRef = useRef(handleSendMessage);
   const startListeningRef = useRef(startListening);
+  const askEarlyRef = useRef(askEarly);
   useEffect(() => {
     sendMessageRef.current = handleSendMessage;
     startListeningRef.current = startListening;
+    askEarlyRef.current = askEarly;
   });
 
   const handleMicClick = useCallback(() => {
