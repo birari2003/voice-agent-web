@@ -24,6 +24,7 @@ import {
 } from "./services/recordingStore";
 import {
   isVoiceInputSupported,
+  prepareListening,
   RecognitionSession,
   speakAssistantText,
   startVoiceRecognition,
@@ -175,12 +176,14 @@ export default function App() {
 
   /** Resolves true only when the whole message was spoken. */
   const speakMessage = useCallback(
-    async (msg: ChatMessageItem, record = false): Promise<boolean> => {
+    async (msg: ChatMessageItem, record = false, firstAudio?: string): Promise<boolean> => {
+      // In a spoken conversation she listens right after speaking
+      if (record) prepareListening();
       setSpeakingMessageId(msg.id);
       setVoiceState("speaking");
       let finished = false;
       try {
-        finished = await speakAssistantText(msg.text, record, msg.language);
+        finished = await speakAssistantText(msg.text, record, msg.language, firstAudio);
         // Stopped by the user: whoever stopped it has already set the next state
         if (!finished) return false;
       } catch (err) {
@@ -268,6 +271,7 @@ export default function App() {
           pendingComplaint,
           citizen: citizenRef.current,
           complaints,
+          registeredNow: messages.flatMap((m) => m.complaintCard?.id ?? []),
           signal: controller.signal,
         });
 
@@ -345,7 +349,7 @@ export default function App() {
         if (result.trackingQueryId) focusComplaintInList(result.trackingQueryId);
 
         // The conversation is not on screen, so typed messages are answered aloud too
-        const finished = await speakMessage(assistantMsg, viaVoice);
+        const finished = await speakMessage(assistantMsg, viaVoice, result.audio);
         if (viaVoice) {
           if (complaintCard) {
             if (currentRecording() === recording) resetRecording();
@@ -406,6 +410,10 @@ export default function App() {
     };
 
     recognitionRef.current = startVoiceRecognition({
+      givingDetails: Boolean(
+        pendingComplaint &&
+          !(pendingComplaint.citizenName && pendingComplaint.locality && pendingComplaint.pincode),
+      ),
       onInterim: setInterimTranscript,
       onVolume: setVolumeLevel,
       onResult: (spoken) => {
@@ -424,7 +432,7 @@ export default function App() {
         showVoiceError(code === "mic_blocked" ? t.micBlocked : t.voiceFailed);
       },
     });
-  }, [showVoiceError, stopAllAudio, t]);
+  }, [pendingComplaint, showVoiceError, stopAllAudio, t]);
 
   // The conversation loop outlives single renders, so it always calls the latest handlers
   const sendMessageRef = useRef(handleSendMessage);

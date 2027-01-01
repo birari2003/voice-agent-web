@@ -1,4 +1,5 @@
 import type { AssistantReply, AssistantRequest, Citizen, Draft, Language } from "./groq.ts";
+import { askedDay, type AskedDay, dayOfComplaint } from "./complaintDays.ts";
 
 /**
  * Everything Gargee can say without the AI. Groq only works out what the citizen means;
@@ -82,6 +83,17 @@ const NOT_UNDERSTOOD: Texts = {
   as: "অনুগ্ৰহ কৰি আকৌ কওক।",
   bn: "অনুগ্রহ করে আবার বলুন।",
   hi: "कृपया फिर से कहिए।",
+};
+const DAY_NAMES: Record<number, Texts> = {
+  0: { en: "Today", as: "আজি", bn: "আজ", hi: "आज" },
+  1: { en: "Yesterday", as: "যোৱাকালি", bn: "গতকাল", hi: "कल" },
+  2: { en: "Day before yesterday", as: "পৰহি", bn: "পরশু", hi: "परसों" },
+};
+const NO_COMPLAINTS: Texts = {
+  en: "no complaints were registered.",
+  as: "কোনো অভিযোগ পঞ্জীয়ন হোৱা নাছিল।",
+  bn: "কোনো অভিযোগ নথিভুক্ত হয়নি।",
+  hi: "कोई शिकायत दर्ज नहीं हुई।",
 };
 /** Statuses as Gargee should say them; the app stores the English labels. */
 const IN_PROGRESS: Texts = { en: "work is in progress", as: "কাম চলি আছে", bn: "কাজ চলছে", hi: "काम जारी है" };
@@ -270,8 +282,11 @@ function tellStatus(item: Record<string, string>, req: AssistantRequest, lang: L
   const problem = (PROBLEM_NAMES[item.category] ?? OTHER_PROBLEM)[lang];
   const status = SPOKEN_STATUS[item.status]?.[lang] ?? item.status;
   const stop = lang === "en" ? "." : "।";
-  const citizen = citizenOf(item);
-  const name = citizen ? `${citizen.citizenName}, ` : "";
+  const registrant = citizenOf(item);
+  const name = registrant ? `${registrant.citizenName}, ` : "";
+  // Without a number it may be someone else's: that does not change a caller who is known
+  const isMeant = !req.citizen || isFromCaller(item, req) || complaintByNumber(plainDigits(req.message), req) === item;
+  const citizen = isMeant ? registrant : undefined;
   const told = `${name}${COMPLAINT_NUMBER[lang]} ${number}, ${problem}, ${status}${stop}`;
   const extra = { trackingId: item.id };
   if (!req.pendingComplaint?.category) {
@@ -332,21 +347,72 @@ function mentionedForDetails(req: AssistantRequest) {
   return req.complaints.find((c) => c.citizenName);
 }
 
-/** The earlier complaint the citizen means: by its number, by problem or name, else the newest. */
+const COMPLAINT_WORD =
+  /complain|status|शिकायत|कंप्लेंट|कम्प्लेंट|कंप्लेन|स्टेटस|स्थिति|shikayat|অভিযোগ|কমপ্লেইন|কমপ্লেন|ষ্টেটাছ|স্ট্যাটাস|অবস্থা|স্থিতি/iu;
+const PREVIOUS =
+  /\b(previous|earlier|last|old|older|before|pichhl\w*|pichl\w*|purani)\b|पिछल|पुरान|पहले|আগৰ|আগের|পূৰ্বৰ|পূর্বের|পুৰণি|পুরনো|পুরোনো|গত (অভিযোগ|কমপ্লে)/iu;
+
+/** Names are heard differently each time, so one equal word or the same pincode is enough. */
+function isFromCaller(item: Record<string, string>, { citizen }: AssistantRequest): boolean {
+  if (!citizen || !item.citizenName) return false;
+  const words = (name: string) => name.toLowerCase().split(/\s+/);
+  return (
+    words(item.citizenName).some((word) => words(citizen.citizenName).includes(word)) ||
+    Boolean(item.pincode && item.pincode === citizen.pincode)
+  );
+}
+
+/** The earlier complaint the citizen means: by its number, by problem or name, else by its age. */
 function mentionedComplaint(heard: Understood, req: AssistantRequest) {
   const said = plainDigits(req.message.normalize("NFC"));
   const byNumber = complaintByNumber(said, req);
   if (byNumber) return byNumber;
+
+  const isPrevious = PREVIOUS.test(said);
+  // "My previous complaint" right after registering one is the one before it
+  const current = req.complaints[0]?.registeredNow ? req.complaints[0] : undefined;
+  const earlier = isPrevious && current ? req.complaints.slice(1) : req.complaints;
 
   const id = heard.id.replace(/\D/g, "").slice(-4);
   const guess = id ? req.complaints.find((c) => c.id.endsWith(id)) : undefined;
   const isNamed = req.complaints.some(
     (c) => c.citizenName && said.toLowerCase().includes(c.citizenName.toLowerCase()),
   );
-  // The AI does not reliably take the newest one for "my previous complaint"
-  if (!guess || /\d/.test(said) || isNamed || NAMES_A_PROBLEM.test(said)) return guess;
-  const own = req.complaints.find((c) => c.citizenName && c.citizenName === req.citizen?.citizenName);
-  return own ?? req.complaints[0];
+  if (/\d/.test(said) || isNamed || NAMES_A_PROBLEM.test(said)) {
+    if (!guess || earlier.includes(guess)) return guess;
+    return earlier.find((c) => c.category === guess.category);
+  }
+  // The AI does not reliably take the right one for "my previous complaint"
+  if (!guess && !isPrevious) return undefined;
+  return earlier.find((c) => isFromCaller(c, req)) ?? earlier[0];
+}
+
+/** "Yesterday's complaints": all of that day, only with their number and status. */
+function tellDay({ day, daysAgo }: AskedDay, req: AssistantRequest, lang: Language): AssistantReply {
+  const ofDay = req.complaints.filter((c) => dayOfComplaint(c.registeredOn) === day);
+  const own = ofDay.filter((c) => isFromCaller(c, req));
+  const items = own.length ? own : ofDay;
+  const when =
+    DAY_NAMES[daysAgo]?.[lang] ??
+    new Date(day).toLocaleDateString(`${lang}-IN`, { day: "numeric", month: "long", timeZone: "UTC" });
+  const stop = lang === "en" ? "." : "।";
+  const told = items.length
+    ? `${when}: ${items
+        .map((c) => `${c.id.slice(-4).split("").join(" ")}, ${SPOKEN_STATUS[c.status]?.[lang] ?? c.status}${stop}`)
+        .join(" ")}`
+    : `${when}: ${NO_COMPLAINTS[lang]}`;
+
+  // One person's complaints: that is who is calling. Otherwise it stays unknown
+  const names = new Set(items.map((c) => c.citizenName));
+  const citizen = req.citizen || names.size !== 1 ? undefined : citizenOf(items[0]);
+  const trackingQueryId = items.length === 1 ? items[0].id : "";
+  const known = req.pendingComplaint;
+  if (!known?.category) {
+    return { ...answer(lang, told, "track_complaint", known), trackingQueryId, citizen };
+  }
+  const caller = citizen ?? req.citizen;
+  const next = askAgain(withCitizen(known, caller), { ...req, citizen: caller }, lang);
+  return { ...next, reply: `${told} ${next.reply}`, trackingQueryId, citizen };
 }
 
 /** "In how many days?", but not "for how many days has it been like this". */
@@ -495,6 +561,17 @@ export function answerFrom(understood: Understood, req: AssistantRequest): Assis
   const { lang } = heard;
   const known = req.pendingComplaint;
 
+  const said = plainDigits(req.message.normalize("NFC"));
+  const asksAboutOld =
+    heard.intent === "status" ||
+    (heard.intent === "other" && COMPLAINT_WORD.test(said) && (PREVIOUS.test(said) || Boolean(askedDay(said))));
+  if (asksAboutOld) {
+    const day = complaintByNumber(said, req) ? undefined : askedDay(said);
+    if (day) return tellDay(day, req, lang);
+    const item = mentionedComplaint(heard, req);
+    if (item) return tellStatus(item, req, lang);
+  }
+
   switch (heard.intent) {
     case "emergency":
       return answer(lang, EMERGENCY[lang], "emergency", known);
@@ -503,11 +580,8 @@ export function answerFrom(understood: Understood, req: AssistantRequest): Assis
       return answer(lang, CANCELLED[lang], "general_info", null);
     case "time":
       return tellTime(req, lang);
-    case "status": {
-      const item = mentionedComplaint(heard, req);
-      if (item) return tellStatus(item, req, lang);
+    case "status":
       return answer(lang, heard.reply.trim() || NOT_UNDERSTOOD[lang], "track_complaint", known);
-    }
     case "complaint": {
       let address = cleanDetail(heard.address);
       if (isFromOldComplaint(address, req) || VAGUE_PLACE.test(address.normalize("NFC"))) address = "";

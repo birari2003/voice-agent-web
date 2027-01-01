@@ -88,6 +88,8 @@ export type Citizen = Pick<ComplaintDraft, "citizenName" | "locality" | "pincode
 
 export interface AssistantApiResponse {
   reply: string;
+  /** The start of the reply as base64 MP3; missing when the voice was slow or failed */
+  audio?: string;
   intent: AssistantIntent;
   language?: LanguageCode;
   /** The citizen asked Gargee to speak this language */

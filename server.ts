@@ -4,12 +4,20 @@ import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { app } from "./server/app.ts";
+import { elevenLabsKey } from "./server/elevenlabs.ts";
+import { groqModels } from "./server/groq.ts";
+import { currentLimits } from "./server/limits.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === "production";
+
+// For /admin/ap-limit. Only here and not in app.ts: there is no login, so it must not be public on Netlify.
+app.get("/api/admin/limits", (_req, res) => {
+  res.json(currentLimits(groqModels(), elevenLabsKey()));
+});
 
 async function startServer() {
   if (!isProduction) {

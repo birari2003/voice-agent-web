@@ -4,8 +4,9 @@ import {
   hasElevenLabsKey,
   synthesizeSpeech,
 } from "./elevenlabs.ts";
+import { splitForSpeech } from "../src/services/speechPieces.ts";
 import { ServiceError } from "./errors.ts";
-import { askGroq, type Draft, hasGroqKey, isLanguage } from "./groq.ts";
+import { type AssistantReply, askGroq, type Draft, hasGroqKey, isLanguage } from "./groq.ts";
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -16,6 +17,8 @@ export const app = express();
 app.use(express.json({ limit: "1mb" }));
 
 const MAX_MESSAGE_LENGTH = 2000;
+/** If the voice takes longer, the reply goes out without it and the browser asks for it. */
+const MAX_VOICE_WAIT_MS = 4000;
 
 const text = (value: unknown, max: number): string =>
   typeof value === "string" ? value.trim().slice(0, max) : "";
@@ -30,6 +33,23 @@ function sendError(res: express.Response, err: unknown): void {
     error: "Something went wrong. Please try again in a moment.",
     code: "SERVER_ERROR",
   });
+}
+
+/** The start of the reply as audio. Sent along with the text, it saves the browser a second request. */
+async function firstAudio({ reply, language }: AssistantReply): Promise<string | undefined> {
+  const [piece] = splitForSpeech(reply);
+  if (!piece || !hasElevenLabsKey()) return undefined;
+  let timer: NodeJS.Timeout | undefined;
+  const tooLate = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), MAX_VOICE_WAIT_MS);
+  });
+  const voice = synthesizeSpeech(piece, language).then(
+    (audio) => audio.toString("base64"),
+    () => undefined, // already logged; the browser asks again and shows the error
+  );
+  const audio = await Promise.race([voice, tooLate]);
+  clearTimeout(timer);
+  return audio;
 }
 
 app.get("/api/health", (_req, res) => {
@@ -111,7 +131,7 @@ app.post("/api/assistant", async (req, res) => {
 
   const complaints = (Array.isArray(body.complaints) ? body.complaints : [])
     .filter(isObjectRecord)
-    .slice(0, 15)
+    .slice(0, 50)
     .map((item) => ({
       id: text(item.id, 40),
       category: text(item.category, 100),
@@ -120,23 +140,27 @@ app.post("/api/assistant", async (req, res) => {
       summary: text(item.summary, 200),
       status: text(item.status, 40),
       registeredOn: text(item.createdAt, 40),
+      registeredNow: item.registeredNow === true ? "yes" : "",
       citizenName: text(item.citizenName, 100),
       pincode: text(item.pincode, 6),
     }));
 
   try {
-    res.json(
-      await askGroq({
-        message,
-        language: isLanguage(body.language) ? body.language : "en",
-        spoken: isLanguage(body.spoken) ? body.spoken : undefined,
-        spokenOnRequest: body.spokenOnRequest === true,
-        history,
-        pendingComplaint,
-        citizen,
-        complaints,
-      }),
-    );
+    const startedAt = Date.now();
+    const reply = await askGroq({
+      message,
+      language: isLanguage(body.language) ? body.language : "en",
+      spoken: isLanguage(body.spoken) ? body.spoken : undefined,
+      spokenOnRequest: body.spokenOnRequest === true,
+      history,
+      pendingComplaint,
+      citizen,
+      complaints,
+    });
+    const answeredAt = Date.now();
+    const audio = body.speak === true ? await firstAudio(reply) : undefined;
+    console.log(`Answer ${answeredAt - startedAt} ms, voice ${Date.now() - answeredAt} ms`);
+    res.json({ ...reply, audio });
   } catch (err) {
     sendError(res, err);
   }

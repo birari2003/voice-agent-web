@@ -2,16 +2,20 @@ import { ABOUT_ASSAM, ASSAM_FACTS, schemeFacts } from "./assamFacts.ts";
 import { answerFrom, answerLanguageRequest, answerWithoutAi, SPOKEN_STATUS, type Understood } from "./complaintSteps.ts";
 import { clearLanguage, feminineHindi, isSentence, isWrittenIn, requestedLanguage } from "./language.ts";
 import { ServiceError, toServiceError } from "./errors.ts";
+import { logGroqLimits } from "./limits.ts";
 
 const API_URL = "https://api.groq.com/openai/v1/chat/completions";
 const TIMEOUT_MS = 20000;
 /** Groq limits tokens per minute; waiting briefly beats showing an error. */
 const MAX_RATE_LIMIT_WAIT_SECS = 20;
 const MAX_ATTEMPTS = 4;
+/** Groq mostly answers in under a second. After this, the backup model is asked as well. */
+const SLOW_REPLY_MS = 1500;
 
 const mainModel = () => process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-120b";
 /** Has its own Groq limits, so it answers while the main model is over its limit. */
 const backupModel = () => process.env.GROQ_BACKUP_MODEL?.trim() || "openai/gpt-oss-20b";
+export const groqModels = () => ({ main: mainModel(), backup: backupModel() });
 let mainModelBlockedUntil = 0;
 
 const apiKey = () => (process.env.GROQ_API_KEY || process.env.GROQ_Key || "").trim();
@@ -114,7 +118,7 @@ export function conversationLanguage(
 const SYSTEM_PROMPT = `You are Gargee, the female voice assistant of a demo civic complaint app for Guwahati. Fill the JSON from the citizen's latest message (speech-to-text, may have errors). Unsaid fields stay "" - never guess, ignore fillers like uh or अ.
 intent:
 complaint = reports a problem or gives, corrects or confirms its details. reply "". problem: max 8 words, citizen's language. address: the whole place as said (house, street, landmark, area), without the pincode; when corrected, the full corrected address. pincode: 6 digits. agrees: true if they say yes to registering.
-status = asks about an earlier complaint. id: its 4 digits from the list, newest first, also found by problem or name; if unclear use the newest. reply "" unless none matches or they ask about several.
+status = asks about an earlier complaint, or the complaints of a day such as yesterday. id: its 4 digits from the list, newest first, also found by problem or name; if unclear use the newest. reply "" unless none matches or they ask about several.
 time = asks when or in how many days a complaint will be resolved. reply "".
 cancel = drops the current complaint or needs nothing more.
 emergency = only if a person is in danger right now, like fire, a live wire or an injury. A place, address, name or ordinary fault is never an emergency.
@@ -171,7 +175,7 @@ async function requestCompletion(
   model: string,
 ): Promise<Response> {
   try {
-    return await fetch(API_URL, {
+    const response = await fetch(API_URL, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey()}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -192,10 +196,32 @@ async function requestCompletion(
       }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+    logGroqLimits(model, response.headers);
+    return response;
   } catch (err) {
     console.error("Groq request failed:", (err as Error).message);
     throw toServiceError("Groq", 0);
   }
+}
+
+/** Asks the main model. When it is slow, the backup is asked too and the first good reply is used. */
+async function requestFastest(req: AssistantRequest, language: Language): Promise<Response> {
+  const main = requestCompletion(req, language, mainModel());
+  let timer: NodeJS.Timeout | undefined;
+  const slow = new Promise<"slow">((resolve) => {
+    timer = setTimeout(() => resolve("slow"), SLOW_REPLY_MS);
+  });
+  const first = await Promise.race([main, slow]).finally(() => clearTimeout(timer));
+  if (first !== "slow") return first;
+
+  console.log("Groq is slow: asking the backup model too");
+  const good = async (request: Promise<Response>) => {
+    const response = await request;
+    if (!response.ok) throw new Error(`Groq ${response.status}`);
+    return response;
+  };
+  // If neither is good, the main model's answer says what went wrong
+  return Promise.any([good(main), good(requestCompletion(req, language, backupModel()))]).catch(() => main);
 }
 
 export async function askGroq(req: AssistantRequest): Promise<AssistantReply> {
@@ -252,7 +278,7 @@ async function replyIn(
   let badReplies = 0;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS && badReplies < MAX_BAD_REPLIES; attempt += 1) {
     const useMain = Date.now() >= mainModelBlockedUntil;
-    const response = await requestCompletion(req, language, useMain ? mainModel() : backupModel());
+    const response = await (useMain ? requestFastest(req, language) : requestCompletion(req, language, backupModel()));
     if (!response.ok) {
       const problem = await response.text();
       console.error(`Groq ${response.status}:`, problem.slice(0, 400));
