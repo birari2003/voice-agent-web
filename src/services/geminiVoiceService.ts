@@ -11,6 +11,12 @@ const MAX_STT_CONNECTIONS = 3;
 const NO_SPEECH_TIMEOUT_MS = 20000;
 /** After a manual stop, how long to wait for the final transcript. */
 const FINAL_TRANSCRIPT_WAIT_MS = 2000;
+/** After this much quiet, a text that ends like a sentence is likely complete, well before Gemini says so. */
+const LIKELY_DONE_QUIET_MS = 300;
+/** Gemini ends a whole sentence with one of these; without it, the last word is often still missing. */
+const SENTENCE_END = /[.?!।]$/;
+/** Quieter than this part of their loudest moment: not speaking. */
+const QUIET_PART = 0.2;
 /** A Gemini token must be used within a minute. */
 const TOKEN_MAX_AGE_MS = 45_000;
 
@@ -27,6 +33,8 @@ export interface StartRecognitionOptions {
   /** The citizen is giving their name, address or pincode: allow longer pauses. */
   givingDetails?: boolean;
   onInterim: (text: string) => void;
+  /** Called at most once, before onResult: probably the finished sentence, so the answer can be prepared. */
+  onLikelyResult?: (text: string) => void;
   onVolume: (level: number) => void;
   /** Called once with the finished sentence, or "" when nothing was said. */
   onResult: (text: string) => void;
@@ -138,6 +146,9 @@ export function startVoiceRecognition(options: StartRecognitionOptions): Recogni
   let done = false;
   let stopping = false;
   let latestText = "";
+  let loudest = 0;
+  let lastLoudAt = 0;
+  let likelyGiven = false;
   let stream: MediaStream | null = null;
   let audioCtx: AudioContext | null = null;
   let socket: WebSocket | null = null;
@@ -178,6 +189,15 @@ export function startVoiceRecognition(options: StartRecognitionOptions): Recogni
       },
     });
 
+  const checkLikelyDone = (volume: number) => {
+    const now = performance.now();
+    loudest = Math.max(loudest, volume);
+    if (volume > loudest * QUIET_PART) lastLoudAt = now;
+    if (likelyGiven || !SENTENCE_END.test(latestText) || now - lastLoudAt < LIKELY_DONE_QUIET_MS) return;
+    likelyGiven = true;
+    options.onLikelyResult?.(latestText);
+  };
+
   const openMicrophone = async () => {
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -202,7 +222,9 @@ export function startVoiceRecognition(options: StartRecognitionOptions): Recogni
     const recorder = new AudioWorkletNode(audioCtx, "pcm-recorder", { numberOfOutputs: 0 });
     recorder.port.onmessage = (event: MessageEvent<Int16Array>) => {
       if (done || stopping) return;
-      options.onVolume(volumeOf(event.data));
+      const volume = volumeOf(event.data);
+      options.onVolume(volume);
+      checkLikelyDone(volume);
       recordSamples(event.data);
       spoken.push(event.data);
       if (ready) sendAudio(event.data);

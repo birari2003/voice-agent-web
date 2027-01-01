@@ -1,7 +1,7 @@
 import express from "express";
 import { pipeline, Readable } from "node:stream";
 // import { createRealtimeSttSession, hasElevenLabsKey } from "./elevenlabs.ts"; // ELEVENLABS
-import { createLiveSttSession, hasGeminiKey } from "./gemini.ts"; // GEMINI
+import { createLiveSttSession, hasGeminiKey, prepareVoice } from "./gemini.ts"; // GEMINI
 import { ServiceError } from "./errors.ts";
 import { askGroq, type Draft, hasGroqKey, isLanguage } from "./groq.ts";
 // import { firstAudio } from "./speech.ts"; // ELEVENLABS
@@ -121,6 +121,7 @@ app.post("/api/assistant", async (req, res) => {
     }));
 
   try {
+    prepareVoice(); // GEMINI
     const startedAt = Date.now();
     const reply = await askGroq({
       message,
